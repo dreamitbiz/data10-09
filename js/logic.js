@@ -15,7 +15,7 @@
   'use strict';
   /* 판(版) — index.html 의 ?v= · app.js 의 APP_VERSION 과 같아야 합니다(scripts/bump-version.mjs 로 함께 올림).
      브라우저가 옛 logic.js 와 새 app.js 를 섞어 쓰면 app.js 가 이 값을 보고 계산을 멈춥니다. */
-  var VERSION = '2026-10-28.1';
+  var VERSION = '2026-10-28.2';
 
   var SCHEMA_VERSION = 1;
 
@@ -156,9 +156,9 @@
     { id: 'no', label: '번호', aliases: ['no', '번호', '순번', '연번', 'num'] },
     { id: 'category', label: '구분(업무 분야)', aliases: ['구분', '분류', '업무구분', '대분류', '업무분야', '분야', '카테고리', '프로세스'] },
     { id: 'name', label: '업무명', req: true, aliases: ['업무명', '업무', '업무내용', '업무항목', '세부업무', '단위업무', '업무명칭', 'task'] },
-    { id: 'cycle', label: '주기', req: true, aliases: ['주기', '업무주기', '빈도', '수행주기', '발생주기', '주기빈도'] },
-    { id: 'hours', label: '소요 시간', req: true, aliases: ['소요시간', '소요', '시간', '작업시간', '투입시간', '공수', '1회소요시간', '소요시간h'] },
-    { id: 'role', label: '직책', req: true, aliases: ['직책', '담당', '담당자', '담당직책', '수행자', '직급', '담당직급', '수행직책', '책임자'] },
+    { id: 'cycle', label: '주기', aliases: ['주기', '업무주기', '빈도', '수행주기', '발생주기', '주기빈도'] },
+    { id: 'hours', label: '소요 시간', aliases: ['소요시간', '소요', '시간', '작업시간', '투입시간', '공수', '1회소요시간', '소요시간h'] },
+    { id: 'role', label: '직책', aliases: ['직책', '담당', '담당자', '담당직책', '수행자', '직급', '담당직급', '수행직책', '책임자'] },
     { id: 'docs', label: '관련 문서', aliases: ['관련문서', '문서', '근거문서', '근거', '참조문서', '관련양식', '양식', '관련규정'] },
     { id: 'newbie', label: '신입 관련성(1~5)', aliases: ['신입관련성', '신입', '신입중요도'] },
     { id: 'customer', label: '고객 영향(1~5)', aliases: ['고객영향', '고객', '고객영향도'] },
@@ -201,14 +201,21 @@
     return map;
   }
   /* aoa(행 배열) → { headerRow, map, missing, headers, warnings }. overrides = { 필드id: 열번호(-1 은 없음) } */
+  /* 머리 글자가 별칭과 「정확히」 같은 칸이 있는가 — 데이터 줄을 머리행으로 오인하지 않으려고 씁니다 */
+  function exactHit(row, fields, id) {
+    return (row || []).some(function (c) { var n = norm(c); return n && fields.some(function (f) { return (!id || f.id === id) && f.aliases.indexOf(n) >= 0; }); });
+  }
   function detectColumns(aoa, fields, overrides) {
-    var best = -1, bestMap = {}, bestScore = 0;
+    var best = -1, bestMap = {}, bestScore = 0, guess = -1;
     var nameId = 'name';
     for (var r = 0; r < Math.min(aoa.length, 15); r++) {
       var row = aoa[r] || [];
       var m = rowMap(row, fields), score = Object.keys(m).length;
-      if (m[nameId] != null && score >= 2 && score > bestScore) { best = r; bestMap = m; bestScore = score; }
+      // 이름 열 하나뿐인 표(「업무명」 한 칸)도 머리행으로 — 단 머리 글자가 별칭과 정확히 같을 때만
+      if (m[nameId] != null && (score >= 2 || exactHit(row, fields, nameId)) && score > bestScore) { best = r; bestMap = m; bestScore = score; }
+      if (guess < 0 && exactHit(row, fields)) guess = r;
     }
+    if (best >= 0) guess = best;
     var map = {};
     Object.keys(bestMap).forEach(function (k) { map[k] = bestMap[k]; });
     if (overrides) Object.keys(overrides).forEach(function (k) {
@@ -216,22 +223,45 @@
       if (v < 0 || !isFinite(v)) delete map[k]; else map[k] = v;
     });
     var headerRow = best;
-    if (headerRow < 0 && overrides && overrides[nameId] != null && overrides[nameId] >= 0) headerRow = 0;
+    if (headerRow < 0 && guess >= 0 && overrides && overrides[nameId] != null && overrides[nameId] >= 0) headerRow = guess;
     var missing = fields.filter(function (f) { return f.req && map[f.id] == null; }).map(function (f) { return f.id; });
     var warnings = [];
-    if (headerRow < 0) warnings.push('머리행(「업무명」 같은 제목 줄)을 찾지 못했습니다. 아래에서 열을 직접 골라 주세요.');
-    return { headerRow: headerRow, map: map, missing: missing, headers: headerRow >= 0 ? (aoa[headerRow] || []).map(str) : [], warnings: warnings };
+    if (headerRow < 0 && guess >= 0) warnings.push((guess + 1) + '행이 제목 줄로 보이는데 「업무명」에 해당하는 열을 찾지 못했습니다. 아래 「열 연결」에서 업무명 열을 골라 주세요.');
+    else if (headerRow < 0) warnings.push('머리행(「업무명」 같은 제목 줄)을 찾지 못했습니다. 아래에서 열을 직접 골라 주세요.');
+    return { headerRow: headerRow, guessRow: guess, map: map, missing: missing, headers: headerRow >= 0 ? (aoa[headerRow] || []).map(str) : [], warnings: warnings };
   }
   function cell(row, map, id) { var c = map[id]; return c == null ? null : row[c]; }
   function scoreVal(v, max) { var n = toNum(v); return n == null ? null : Math.min(max, Math.max(1, Math.round(n))); }
 
   /* 업무 목록 시트 → 업무 */
+  /* 제목 줄 없이 업무 이름만 죽 적은 파일 — 글자가 든 첫 열을 업무명으로 읽습니다(숫자뿐인 번호 열은 건너뜀).
+     첫 값이 「업무명」「업무 목록」 같은 제목이면 그 줄은 빼고 읽습니다. col 을 주면 그 열. */
+  function isText(v) { return !(v instanceof Date) && typeof v !== 'number' && str(v) !== '' && !/^[\d\s.,\-]+$/.test(str(v)); }
+  function simpleColumn(aoa, col) {
+    var width = 0; aoa.forEach(function (r) { width = Math.max(width, (r || []).length); });
+    if (col == null) for (var c = 0; c < width; c++) { if (aoa.some(function (r) { return isText((r || [])[c]); })) { col = c; break; } }
+    if (col == null || col < 0) return null;
+    var start = 0;
+    while (start < aoa.length && !str((aoa[start] || [])[col])) start++;
+    var first = norm((aoa[start] || [])[col]);
+    var head = first && (TASK_FIELDS[2].aliases.indexOf(first) >= 0 || /목록$/.test(first) || exactHit(aoa[start], TASK_FIELDS));
+    return { col: col, start: head ? start + 1 : start, headRow: head ? start : -1 };
+  }
   function parseTaskSheet(aoa, opts) {
     opts = opts || {};
+    aoa = aoa || [];
     var det = detectColumns(aoa, TASK_FIELDS, opts.overrides);
     var tasks = [], warnings = [], skipped = 0, seen = {}, lastCat = '';
-    if (det.headerRow < 0 || det.missing.indexOf('name') >= 0) return { det: det, tasks: tasks, warnings: warnings, skipped: 0 };
-    for (var r = det.headerRow + 1; r < aoa.length; r++) {
+    var ov = opts.overrides || {}, from = det.headerRow + 1;
+    if (det.headerRow < 0 && det.guessRow < 0) {
+      // 제목 줄이 없는 목록 — 한 열짜리 목록으로 읽기
+      var sc = simpleColumn(aoa, ov.name != null && ov.name >= 0 ? Number(ov.name) : null);
+      if (!sc) return { det: det, tasks: tasks, warnings: warnings, skipped: 0 };
+      det.simple = true; det.map = { name: sc.col }; det.missing = []; det.headerRow = sc.headRow; from = sc.start;
+      det.warnings = [colName(sc.col) + '열의 글자를 업무명으로 한 줄에 하나씩 읽었습니다(제목 줄이 없는 목록). 주기 · 소요 시간 · 직책은 비워 둡니다. 다른 열이면 아래 「열 연결」에서 업무명 열을 골라 주세요.'];
+    }
+    if ((det.headerRow < 0 && !det.simple) || det.missing.indexOf('name') >= 0) return { det: det, tasks: tasks, warnings: warnings, skipped: 0 };
+    for (var r = from; r < aoa.length; r++) {
       var row = aoa[r] || [];
       var name = str(cell(row, det.map, 'name'));
       var cat = str(cell(row, det.map, 'category'));
@@ -250,7 +280,6 @@
       };
       if (cycleText && !parseCycle(cycleText).ok) warnings.push((r + 1) + '행 「' + name + '」 — 주기 「' + cycleText + '」를 읽지 못함(점수에서 빈도 0)');
       if (hoursText && parseHours(hoursText) == null) warnings.push((r + 1) + '행 「' + name + '」 — 소요 시간 「' + hoursText + '」를 읽지 못함(점수에서 시간 0)');
-      if (!t.role) warnings.push((r + 1) + '행 「' + name + '」 — 직책이 비어 있음');
       tasks.push(t);
     }
     return { det: det, tasks: tasks, warnings: warnings, skipped: skipped };
@@ -300,6 +329,42 @@
     var links = {};
     Object.keys(db.links || {}).forEach(function (id) { if (ids.indexOf(id) >= 0) links[id] = db.links[id].slice(); });
     return { tasks: out, core: core, links: links, stat: stat };
+  }
+
+  /* 업무 목록 바꾸기(합치지 않음) — 새 목록만 남기고, 옛 업무에 걸린 1단계 흐름도 · 교육 한 장 · 핵심 업무 선택 · 문서 연결은 지웁니다.
+     업무 자료화(works)는 지우지 않습니다 — 옛 업무와 이어져 있었으면 새 목록에 같은 이름이 있을 때만 다시 잇고, 없으면 잇는 것만 풉니다(업무 이름 · 자료 · 답변 · 초안은 그대로).
+     같은 업무명(띄어쓰기 · 문장부호만 다른 것 포함)은 처음 것만, 순서는 파일 그대로. opts.dropDocs: 문서 목록도 비움(가상 샘플 문서일 때). */
+  function replaceTasks(db, incoming, opts) {
+    opts = opts || {};
+    var tasks = [], seen = {}, dup = 0;
+    (incoming || []).forEach(function (n) {
+      var k = norm(n && n.name);
+      if (!k) return;
+      if (seen[k]) { dup++; return; }
+      seen[k] = 1;
+      tasks.push(Object.assign({ no: '', category: '', cycle: '', hours: '', role: '', docsText: '', newbie: null, customer: null, difficulty: null }, n, { name: str(n.name), id: 'T' + pad3(tasks.length + 1), missing: false }));
+    });
+    var old = db.tasks || [], oldById = {}, newByKey = {};
+    old.forEach(function (t) { oldById[t.id] = t; });
+    tasks.forEach(function (t) { newByKey[norm(t.name)] = t.id; });
+    var flows = db.flows || {}, links = db.links || {};
+    var stat = {
+      removed: old.length, added: tasks.length, dup: dup,
+      flows: Object.keys(flows).filter(function (k) { return oldById[k] && flows[k] && (flows[k].steps || []).length; }).length,
+      lessons: Object.keys(db.lessons || {}).filter(function (k) { return oldById[k]; }).length,
+      core: (db.core || []).filter(function (id) { return oldById[id]; }).length,
+      links: Object.keys(links).reduce(function (a, k) { return a + (oldById[k] ? (links[k] || []).length : 0); }, 0),
+      docs: opts.dropDocs ? (db.docs || []).length : 0,
+      relinked: 0, unlinked: 0
+    };
+    var works = (db.works || []).map(function (w) {
+      if (!w.taskId) return w;
+      var o = oldById[w.taskId], nid = o ? newByKey[norm(o.name)] : null;
+      if (!nid && !o) nid = newByKey[norm(w.name)] || null;
+      if (nid) stat.relinked++; else stat.unlinked++;
+      return Object.assign({}, w, { taskId: nid || '' });
+    });
+    return { tasks: tasks, core: [], links: {}, flows: {}, lessons: {}, docs: opts.dropDocs ? [] : (db.docs || []).slice(), works: works, stat: stat };
   }
 
   /* ── 5. 핵심 업무 점수 ────────────────────────────────────── */
@@ -1142,7 +1207,7 @@
   }
 
   /* ── 12. 저장 형식 ────────────────────────────────────────── */
-  function emptyDb() { return { schema: SCHEMA_VERSION, tasks: [], docs: [], links: {}, core: [], flows: {}, lessons: {}, settings: cleanSettings({}), sample: false, files: [], checked: {} }; }
+  function emptyDb() { return { schema: SCHEMA_VERSION, tasks: [], docs: [], links: {}, core: [], flows: {}, lessons: {}, settings: cleanSettings({}), sample: false, taskSource: null, files: [], checked: {} }; }
   function restoreDb(o) {
     var db = emptyDb();
     if (!o || typeof o !== 'object') return db;
@@ -1163,6 +1228,7 @@
     if (o.lessons && typeof o.lessons === 'object') Object.keys(o.lessons).forEach(function (k) { if (tids.indexOf(k) >= 0 && o.lessons[k]) db.lessons[k] = cleanLesson(o.lessons[k]); });
     db.settings = cleanSettings(o.settings);
     db.sample = !!o.sample;
+    db.taskSource = o.taskSource && typeof o.taskSource === 'object' && str(o.taskSource.name) ? { name: str(o.taskSource.name), rows: Number(o.taskSource.rows) || 0, at: str(o.taskSource.at) } : null;
     db.files = Array.isArray(o.files) ? o.files.slice(-50) : [];
     if (o.checked && typeof o.checked === 'object') Object.keys(o.checked).forEach(function (k) { if (o.checked[k] === true) db.checked[k] = true; });
     return db;
@@ -1173,7 +1239,7 @@
     SCHEMA_VERSION: SCHEMA_VERSION, DEFAULT_SETTINGS: DEFAULT_SETTINGS, TASK_FIELDS: TASK_FIELDS, DOC_FIELDS: DOC_FIELDS, KINDS: KINDS, KIND_HELP: KIND_HELP, DIFF_LABEL: DIFF_LABEL, FLOW: FLOW,
     str: str, norm: norm, round: round, fmtNum: fmtNum, colName: colName, toISO: toISO, monthsBetween: monthsBetween, hash: hash, seededShuffle: seededShuffle,
     cleanSettings: cleanSettings, parseCycle: parseCycle, parseHours: parseHours,
-    matchField: matchField, detectColumns: detectColumns, parseTaskSheet: parseTaskSheet, pickSheet: pickSheet, mergeTasks: mergeTasks,
+    matchField: matchField, detectColumns: detectColumns, parseTaskSheet: parseTaskSheet, pickSheet: pickSheet, mergeTasks: mergeTasks, replaceTasks: replaceTasks,
     annualHours: annualHours, scoreTasks: scoreTasks, recommendCore: recommendCore, coreStatus: coreStatus,
     normalizeKind: normalizeKind, parseDocSheet: parseDocSheet, mergeDocs: mergeDocs, cleanDoc: cleanDoc, splitRefs: splitRefs, findDoc: findDoc, matchDocRefs: matchDocRefs,
     autoLink: autoLink, toggleLink: toggleLink, flowDocRefs: flowDocRefs, checklist: checklist,

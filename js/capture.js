@@ -15,7 +15,7 @@
 })(typeof self !== 'undefined' ? self : this, function (L) {
   'use strict';
   /* 판 — logic.js · app.js 와 같아야 합니다(scripts/bump-version.mjs 가 함께 올림) */
-  var VERSION = '2026-10-28.1';
+  var VERSION = '2026-10-28.2';
   var SCHEMA = 2;
 
   function str(v) { return v == null ? '' : String(v).trim(); }
@@ -164,11 +164,12 @@
     db.schema = SCHEMA;
     db.works = cleanWorks(had ? raw.works : []);
     db.curWork = had && db.works.some(function (w) { return w.id === raw.curWork; }) ? raw.curWork : (db.works[0] ? db.works[0].id : '');
+    db.sampleWorks = !!(had && raw.sampleWorks) && !db.sample; // 업무 목록은 바꿨지만 업무 자료화에 가상 샘플이 남아 있음
     var old = had ? Number(raw.schema) || 1 : SCHEMA;
     var hadData = had && (arr(raw.tasks).length || arr(raw.docs).length || Object.keys(obj(raw.flows)).length);
     return { db: db, notice: had && old < SCHEMA && hadData ? 'upgraded' : '' };
   }
-  function emptyDb() { var d = L.emptyDb(); d.schema = SCHEMA; d.works = []; d.curWork = ''; return d; }
+  function emptyDb() { var d = L.emptyDb(); d.schema = SCHEMA; d.works = []; d.curWork = ''; d.sampleWorks = false; return d; }
 
   /* ── 3. 파일에서 글자 꺼내기 ─────────────────────────────── */
   function fileKind(name) {

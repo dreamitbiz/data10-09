@@ -53,14 +53,80 @@ test('다른 열 이름(업무 항목·빈도·공수·담당자)도 찾고, 합
   assert.ok(p.warnings.some(w => /같은 업무명/.test(w)));
   assert.ok(p.warnings.some(w => /주기 「그때그때」/.test(w)));
   assert.ok(p.warnings.some(w => /소요 시간 「많이」/.test(w)));
-  assert.ok(p.warnings.some(w => /직책이 비어/.test(w)));
+  assert.ok(!p.warnings.some(w => /직책이 비어/.test(w)), '직책은 이제 선택 — 비어도 알리지 않음');
 });
-test('필수 열(직책)이 없으면 알리고, 열 연결로 고칠 수 있음', () => {
+test('필수는 업무명뿐 — 직책 열이 없어도 읽고, 열 연결로 직책을 더 이을 수 있음', () => {
   const aoa = [['업무명', '주기', '소요시간', '수행 인원'], ['검사', '매일', '1시간', '검사원']];
   const d = L.detectColumns(aoa, L.TASK_FIELDS);
-  assert.deepEqual(d.missing, ['role']);
+  assert.deepEqual(d.missing, []);
+  assert.deepEqual(L.TASK_FIELDS.filter(f => f.req).map(f => f.id), ['name']);
+  assert.equal(L.parseTaskSheet(aoa).tasks[0].role, '');
   const p = L.parseTaskSheet(aoa, { overrides: { role: 3 } });
   assert.deepEqual(p.det.missing, []); assert.equal(p.tasks[0].role, '검사원');
+});
+test('제목 줄은 있는데 업무명 열을 못 찾으면 → 열 연결 화면(업무 0), 업무명 열을 고르면 그 제목 줄 아래부터 읽음', () => {
+  const aoa = [['품질팀 업무 정리'], ['작업 내용', '주기', '직책'], ['수입검사', '매일', '검사원'], ['출하검사', '매일', '검사원']];
+  const p = L.parseTaskSheet(aoa);
+  assert.equal(p.tasks.length, 0); assert.deepEqual(p.det.missing, ['name']); assert.equal(p.det.guessRow, 1);
+  assert.ok(p.det.warnings.some(w => /업무명/.test(w)));
+  const q = L.parseTaskSheet(aoa, { overrides: { name: 0 } });
+  assert.equal(q.det.headerRow, 1); assert.deepEqual(q.tasks.map(t => t.name), ['수입검사', '출하검사']);
+});
+test('「업무명」 한 열만 있는 파일 — 그대로 읽고 알림 없음', () => {
+  const p = L.parseTaskSheet([['업무명'], ['수입검사'], ['출하검사'], [null], ['공정 순회 점검']]);
+  assert.equal(p.det.headerRow, 0); assert.ok(!p.det.simple);
+  assert.deepEqual(p.tasks.map(t => t.name), ['수입검사', '출하검사', '공정 순회 점검']);
+  assert.equal(p.warnings.length, 0, p.warnings.join(' / '));
+  assert.equal(p.tasks[0].cycle, ''); assert.equal(p.tasks[0].role, '');
+});
+test('제목 줄 없는 한 열 목록 — 글자가 든 첫 열(번호 열은 건너뜀)을 업무명으로, 「업무 목록」 제목은 뺌, 안내 문구', () => {
+  const a = L.parseTaskSheet([['수입검사 실시'], ['출하검사'], [''], ['공정 순회 점검']]);
+  assert.ok(a.det.simple); assert.deepEqual(a.det.missing, []);
+  assert.deepEqual(a.tasks.map(t => t.name), ['수입검사 실시', '출하검사', '공정 순회 점검']);
+  assert.ok(a.det.warnings.some(w => /A열의 글자를 업무명으로/.test(w)));
+  const b = L.parseTaskSheet([[null, '업무 목록'], [1, '고객 불만 접수'], [2, '협력사 감사'], [3, 45]]);
+  assert.deepEqual(b.tasks.map(t => t.name), ['고객 불만 접수', '협력사 감사', '45'], 'B열 · 제목 「업무 목록」 뺌');
+  assert.ok(b.det.warnings.some(w => /B열/.test(w)));
+  const c = L.parseTaskSheet([[null, '업무 목록'], [1, '고객 불만 접수']], { overrides: { name: 0 } });
+  assert.deepEqual(c.tasks.map(t => t.name), ['1'], '열 연결로 다른 열을 고르면 그 열');
+});
+test('같은 업무명은 처음 것만(순서 유지) — 시트 읽기와 바꾸기 둘 다', () => {
+  const p = L.parseTaskSheet([['업무명'], ['A 검사'], ['B 보고'], ['A검사'], ['C 점검'], ['B 보고']]);
+  assert.deepEqual(p.tasks.map(t => t.name), ['A 검사', 'B 보고', 'C 점검']);
+  assert.equal(p.warnings.filter(w => /같은 업무명/.test(w)).length, 2);
+  const r = L.replaceTasks({ tasks: [] }, [{ name: 'X' }, { name: 'Y' }, { name: 'X' }]);
+  assert.deepEqual(r.tasks.map(t => t.name + t.id), ['XT001', 'YT002']); assert.equal(r.stat.dup, 1);
+});
+test('업무 목록 바꾸기 — 샘플 52개(흐름도 있는 것 포함)를 모두 빼고 새 목록만, 업무 자료화는 남기고 잇기만 풂', () => {
+  const C = require('../js/capture.js'), SC = require('../js/sample-capture.js');
+  const db = Sample.buildDb(L);
+  const flowIds = Object.keys(db.flows).filter(k => db.flows[k].steps.length);
+  assert.ok(flowIds.length >= 3 && db.core.length && Object.keys(db.links).length);
+  const pick = db.tasks.find(t => t.name === '부적합품 처리'), other = db.tasks.find(t => t.name === '수입검사 실시');
+  db.works = [SC.buildWork(C, { id: 'W1', taskId: pick.id }), C.emptyWork('수입검사 실시', { id: 'W2', taskId: other.id })];
+  // 실제 파일과 같은 길 — 한 열짜리 엑셀을 만들었다가 다시 읽음
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['업무명'], ['고객 불만 접수'], ['부적합품 처리'], ['협력사 감사']]), '내 업무');
+  const back = XLSX.read(XLSX.write(wb, { bookType: 'xlsx', type: 'array' }), { type: 'array' });
+  const p = L.parseTaskSheet(XLSX.utils.sheet_to_json(back.Sheets['내 업무'], { header: 1, raw: true, defval: null }));
+  const r = L.replaceTasks(db, p.tasks, { dropDocs: true });
+  assert.deepEqual(r.tasks.map(t => t.name), ['고객 불만 접수', '부적합품 처리', '협력사 감사']);
+  assert.ok(!r.tasks.some(t => t.missing), '「최근 목록에 없음」으로 남는 업무 없음');
+  assert.deepEqual([r.flows, r.lessons, r.links, r.core, r.docs], [{}, {}, {}, [], []]);
+  assert.equal(r.stat.removed, 52); assert.equal(r.stat.flows, flowIds.length); assert.equal(r.stat.docs, 24);
+  assert.equal(r.works.length, 2, '업무 자료화 2개 그대로');
+  assert.equal(r.works[0].materials.length, 3); assert.equal(r.works[0].versions.length, 1);
+  assert.equal(r.works[0].taskId, 'T002', '새 목록에 같은 이름이 있으면 다시 이음');
+  assert.equal(r.works[1].taskId, '', '없으면 잇기만 풂'); assert.equal(r.works[1].name, '수입검사 실시');
+  assert.deepEqual([r.stat.relinked, r.stat.unlinked], [1, 1]);
+  assert.equal(db.tasks.length, 52, '원본 db 는 건드리지 않음(미리 보기용)');
+  const keep = L.replaceTasks(db, p.tasks);
+  assert.equal(keep.docs.length, 24, 'dropDocs 없으면 문서 목록은 남김');
+});
+test('업무 목록 출처(taskSource)는 저장 · 복원됨', () => {
+  const d = L.restoreDb({ tasks: [{ id: 'T001', name: 'A' }], taskSource: { name: '품질업무.xlsx', rows: 1, at: '2026-10-28' } });
+  assert.deepEqual(d.taskSource, { name: '품질업무.xlsx', rows: 1, at: '2026-10-28' });
+  assert.equal(L.restoreDb({}).taskSource, null);
 });
 test('여러 시트 중 업무 목록 시트를 고름', () => {
   const s = L.pickSheet([{ name: '표지', aoa: [['품질 업무 정리']] }, { name: '업무', aoa: Sample.taskAoa() }], L.TASK_FIELDS);

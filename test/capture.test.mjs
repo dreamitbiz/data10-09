@@ -207,6 +207,14 @@ test('파일 종류 · 자료 종류 짐작 · 1단계 흐름도 → 업무 순�
 });
 
 console.log('옛 자료 옮기기 (저장 형식 1 → 2)');
+test('업무 목록을 바꾼 뒤 — 업무 자료화 샘플 표시(sampleWorks) · 목록 출처가 저장 후 다시 열어도 남음', () => {
+  const raw = { schema: 2, tasks: [{ id: 'T001', name: '고객 불만 접수' }], sample: false, sampleWorks: true, taskSource: { name: '품질업무.xlsx', rows: 1, at: '2026-10-28' }, works: [clone(fresh({ id: 'W1', taskId: '' }))], curWork: 'W1' };
+  const m = C.migrate(JSON.parse(JSON.stringify(raw)));
+  assert.equal(m.db.sampleWorks, true); assert.equal(m.db.taskSource.name, '품질업무.xlsx');
+  assert.equal(m.db.works.length, 1); assert.equal(m.db.works[0].materials.length, 3);
+  assert.equal(C.migrate(Object.assign({}, raw, { sample: true })).db.sampleWorks, false, '전체 샘플이면 sample 하나로');
+  assert.equal(C.emptyDb().sampleWorks, false);
+});
 test('옛 판(schema 1) — 업무 목록 · 문서 · 흐름도 · 교육 자료 · 핵심 업무는 그대로, works 는 빈 목록, 한 번 안내', () => {
   const old = clone(Sample.buildDb(L)); old.schema = 1; delete old.works;
   const m = C.migrate(old);

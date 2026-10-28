@@ -195,17 +195,64 @@ await page.reload(); await page.waitForTimeout(400);
 await go('#/draft');
 ok((await text('#draftCard')).includes('v3') && await page.locator('.mstep.confirmed').count() === 4, '다시 열어도 v3 · 확인 그대로');
 
+// 업무 목록 바꾸기 · 비우기 (10-28 학생 요청 — 샘플 52개를 내 파일 목록으로)
+files.tasks = path.join(tmp, '품질업무.xlsx');
+{ const rows = [['업무명', '주기']]; for (let i = 1; i <= 37; i++) rows.push(['내 업무 ' + i, i % 2 ? '매일' : '']); rows.splice(5, 0, ['내 업무 3', '']); // 같은 이름 하나
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), '업무'); fs.writeFileSync(files.tasks, Buffer.from(XLSX.write(wb, { type: 'array', bookType: 'xlsx' }))); }
+files.oneCol = path.join(tmp, '업무만.xlsx');
+{ const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['고객 불만 접수'], ['협력사 감사']]), 'Sheet1'); fs.writeFileSync(files.oneCol, Buffer.from(XLSX.write(wb, { type: 'array', bookType: 'xlsx' }))); }
+const dbNow = () => page.evaluate(() => JSON.parse(localStorage.getItem('data10-09.db')));
+ok((await text('#dataChip')).includes('업무 목록 52(샘플)'), '머리 칩 — 업무 목록 52(샘플)');
+await go('#/import');
+ok(await page.locator('input[name=taskMode][value=replace]').isChecked(), '가져오기 화면 — 지금 목록이 샘플이면 「바꾸기」가 기본');
+await page.locator('.drop input[type=file]').first().setInputFiles([files.tasks]); await page.waitForTimeout(600);
+ok(await page.locator('#pendCard button', { hasText: '업무 목록 37개로 바꾸기' }).count() === 1, '가져오기 화면 바꾸기 — 「업무 목록 37개로 바꾸기」(같은 이름 1개 뺌)');
+await clickText('#pendCard button', '업무 목록 37개로 바꾸기');
+ok(await page.locator('#replaceDialog').isVisible(), '→ 화면 안 확인 창');
+await clickText('#replaceDialog button', '취소');
+ok(await page.locator('#replaceDialog').count() === 0 && (await dbNow()).tasks.length === 52, '취소하면 그대로 52');
+await clickText('#pendCard button', '취소');
+await go('#/work');
+ok((await text('main')).includes('가상 샘플 업무 목록 52가지'), '고르기 안내 — 가상 샘플 52가지');
+await page.locator('#taskFileBtn input').setInputFiles([files.tasks]); await page.waitForTimeout(600);
+const dlgT = await text('#replaceDialog');
+ok(dlgT.includes('업무 목록 52개 (가상 샘플)') && /1단계 업무 흐름도 [1-9]/.test(dlgT) && dlgT.includes('가상 문서 목록 24개') && dlgT.includes('업무 자료화 1개') && dlgT.includes('연결만 풀림 1개'), '① 「업무 목록 파일로 바꾸기」 → 확인 창: 지워지는 것(52 · 흐름도 · 문서 24) · 남는 것(업무 자료화 1, 연결만 풀림)');
+await page.setViewportSize({ width: 360, height: 800 });
+ok(await page.evaluate(() => { const r = document.querySelector('#replaceDialog').getBoundingClientRect(); return r.left >= 0 && r.right <= document.documentElement.clientWidth; }), '확인 창 360px 안에 들어옴');
+await page.setViewportSize({ width: 1280, height: 900 });
+await page.locator('#replaceOk').click(); await page.waitForTimeout(300);
+let d1 = await dbNow();
+ok(d1.tasks.length === 37 && !d1.tasks.some(t => /검사|부적합/.test(t.name)) && Object.keys(d1.flows).length === 0 && Object.keys(d1.lessons).length === 0 && d1.docs.length === 0 && d1.core.length > 0, '바꾸기 — 업무 37개만(샘플 · 흐름도 있는 업무도 빠짐) · 흐름도 · 문서 0 · 핵심 추천 다시');
+ok(d1.works.length === 1 && d1.works[0].name === '수입검사 부적합품 처리' && d1.works[0].taskId === '' && d1.works[0].materials.length === 7 && d1.works[0].versions.length === 3, '업무 자료화는 그대로(자료 7 · 판 3), 잇기만 풂');
+ok(d1.sample === false && d1.sampleWorks === true && d1.taskSource.name === '품질업무.xlsx', '샘플 표시 내림 · 출처 기록');
+ok((await text('#dataChip')).includes('업무 목록 37 · 내 파일 품질업무.xlsx'), '머리 칩 — 업무 목록 37 · 내 파일 품질업무.xlsx');
+ok((await text('main')).includes('「품질업무.xlsx」에서 넣은 업무 37가지') && await page.locator('select[aria-label="업무 목록에서 고르기"] option').count() === 38, '고르기 안내 · 목록 37가지');
+ok((await text('#sampleBanner')).includes('업무 목록은 내 것으로'), '띠 — 업무 자료화 샘플만 남았다고');
+await page.reload(); await page.waitForTimeout(400);
+ok((await text('#dataChip')).includes('내 파일 품질업무.xlsx') && await page.locator('#sampleBanner').isVisible(), '다시 열어도 출처 · 띠 그대로');
+// 제목 줄 없는 한 열 목록 → 열 연결 확인 → 바꾸기
+await page.locator('#taskFileBtn input').setInputFiles([files.oneCol]); await page.waitForTimeout(600);
+ok((await text('#pendCard')).includes('A열의 글자를 업무명으로'), '한 열 목록 — 안내 문구와 열 연결 화면');
+await clickText('#pendCard button', '업무 목록 2개로 바꾸기'); await page.locator('#replaceOk').click(); await page.waitForTimeout(300);
+ok((await dbNow()).tasks.map(t => t.name).join(',') === '고객 불만 접수,협력사 감사', '한 열 목록으로 바꿈');
+// 비우기
+await page.locator('#taskClearBtn').click();
+ok((await text('#replaceDialog')).includes('업무 목록을 비울까요'), '비우기 확인 창');
+await page.locator('#replaceOk').click(); await page.waitForTimeout(300);
+d1 = await dbNow();
+ok(d1.tasks.length === 0 && d1.works.length === 1 && d1.taskSource === null && !(await text('#dataChip')).includes('업무 목록'), '비우기 — 업무 0, 업무 자료화 1 그대로');
+
 // 폭별 가로 넘침 (BREAK=wide: 점검기 자체 확인 — hash 이동은 다시 읽지 않으므로 넣은 스타일이 남음)
 if (process.env.BREAK === 'wide') await page.addStyleTag({ content: '.page-head { min-width: 900px; }' });
 for (const w of [360, 390, 768, 1280]) {
   await page.setViewportSize({ width: w, height: 900 });
-  for (const r of ['#/work', '#/interview', '#/draft', '#/export', '#/settings']) {
+  for (const r of ['#/work', '#/interview', '#/draft', '#/export', '#/settings', '#/import']) {
     await go(r);
     const o = await overflow();
     if (o.length) problems.push(w + 'px ' + r + ' 가로 넘침: ' + o.join(', '));
   }
 }
-console.log(problems.some(p => /가로 넘침/.test(p)) ? '  !!  가로 넘침 있음' : '  ok  4가지 폭 × 5화면 가로 넘침 0');
+console.log(problems.some(p => /가로 넘침/.test(p)) ? '  !!  가로 넘침 있음' : '  ok  4가지 폭 × 6화면 가로 넘침 0');
 
 ok(errors.length === 0, 'JS 오류 0 (file:// 에서 fresh-guard 조용함)' + (errors.length ? ' — ' + errors.slice(0, 3).join(' / ') : ''));
 await browser.close();

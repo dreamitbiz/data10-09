@@ -6,7 +6,7 @@
   var L = window.QWLogic, S = window.QWStore, AIP = window.AIPanel, CQ = window.QWCapture;
   /* 판 맞추기 — 브라우저가 옛 logic.js 와 새 app.js 를 섞어 쓰면(Pages 캐시) 버튼과 결과가 어긋날 수 있어, 섞였으면 계산하지 않고 새로고침을 안내합니다.
      판은 scripts/bump-version.mjs 로 index.html(?v=) · logic.js 와 함께 올립니다. */
-  var APP_VERSION = '2026-10-28.1';
+  var APP_VERSION = '2026-10-28.2';
   if (!L || L.VERSION !== APP_VERSION || !CQ || CQ.VERSION !== APP_VERSION) {
     var m0 = document.getElementById('main') || document.body;
     m0.innerHTML = '<section class="card" id="versionMismatch"><h1>새 판이 나왔습니다 — 새로고침(Ctrl+F5)해 주세요</h1><p class="alert warn">이 브라우저가 옛 파일과 새 파일을 섞어 불러왔습니다(js/logic.js ' +
@@ -132,19 +132,97 @@
     item.aoa = sh ? sh.aoa : [];
     item.result = KIND[item.kind].parse(item.aoa, item.overrides);
   }
-  function handleFile(list, kind) {
+  /* from: 'work'(① 화면의 「업무 목록 파일로 바꾸기」 — 늘 바꾸기) | 'import'(업무 목록 가져오기 화면 — 합치기 · 바꾸기 고름) */
+  function handleFile(list, kind, from) {
     var f = Array.prototype.filter.call(list || [], function (x) { return /\.(xlsx|xlsm|xls|csv)$/i.test(x.name) && !/^~\$/.test(x.name); })[0];
     if (!f) { toast('엑셀 파일(.xlsx·.xls·.csv)을 골라 주세요.', true); return; }
-    readFile(f, kind).then(function (it) { ui.pend[kind] = it; render(); toast(f.name + ' 을(를) 읽었습니다. 아래에서 열 연결을 확인한 뒤 반영해 주세요.'); },
-      function (e) { toast(e.message, true); });
+    readFile(f, kind).then(function (it) {
+      it.from = from || 'import';
+      // ① 화면에서 바로 바꿀 때 — 업무명 열을 확실히 찾았으면 열 연결 화면 없이 바로 확인 창
+      if (kind === 'task' && it.from === 'work' && pendReady(it) && !it.result.det.simple) { ui.pend.task = null; confirmTaskReplace(it); return; }
+      ui.pend[kind] = it; render();
+      var c = document.getElementById('pendCard'); if (c && it.from === 'work') c.scrollIntoView({ block: 'start' });
+      toast(f.name + ' 을(를) 읽었습니다. 아래에서 열 연결을 확인한 뒤 반영해 주세요.');
+    }, function (e) { toast(e.message, true); });
+  }
+  function pendReady(it) {
+    var det = it.result.det, list = it.kind === 'task' ? it.result.tasks : it.result.docs;
+    return !det.missing.length && (det.headerRow >= 0 || !!det.simple) && list.length > 0;
+  }
+  /* 가져오기 화면의 반영 방식 — 지금 목록이 가상 샘플이면 바꾸기가 기본 */
+  function taskMode() { return !db.tasks.length ? 'merge' : (ui.taskMode || (db.sample ? 'replace' : 'merge')); }
+  /* 샘플 표시 내리기 — 업무 자료화에 가상 샘플 업무가 남아 있으면 그 부분만 따로 표시 */
+  function leaveSample() {
+    if (!db.sample) return;
+    var SC = window.QWSampleCapture;
+    db.sampleWorks = db.works.some(function (w) { return SC && w.name === SC.NAME; });
+    db.sample = false;
+  }
+  function taskSourceText() {
+    return db.taskSource ? '내 파일 ' + db.taskSource.name : db.sample ? '가상 샘플' : '';
+  }
+  /* 업무 목록 바꾸기 · 비우기 — 지워지는 것 · 남는 것을 화면 안 확인 창으로 보이고, 누르면 바꿉니다. it 이 없으면 비우기 */
+  function confirmTaskReplace(it) {
+    var wasSample = db.sample, incoming = it ? it.result.tasks : [];
+    var r = L.replaceTasks(db, incoming, { dropDocs: wasSample }), st = r.stat;
+    if (it && !r.tasks.length) { toast(it.fileName + ': 업무명을 하나도 읽지 못했습니다. 업무명 열을 확인해 주세요.', true); return; }
+    var gone = [
+      '업무 목록 ' + st.removed + '개' + (wasSample ? ' (가상 샘플)' : db.taskSource ? ' (' + db.taskSource.name + ')' : ''),
+      st.flows || st.lessons ? '1단계 업무 흐름도 ' + st.flows + '개 · 교육 한 장 ' + st.lessons + '개 (그 업무에 딸린 것)' : null,
+      st.core ? '핵심 업무 선택 ' + st.core + '개' : null,
+      st.links ? '업무 ↔ 문서 연결 ' + st.links + '건' : null,
+      wasSample ? '가상 문서 목록 ' + st.docs + '개' : null,
+      wasSample ? '「가상 샘플」 표시(업무 목록 부분)' : null
+    ].filter(Boolean);
+    var stay = [
+      db.works.length ? '업무 자료화 ' + db.works.length + '개 — 자료 · 인터뷰 답변 · 말로 한 설명 · 초안 · 사진 모두 그대로' +
+        (st.relinked ? ' · 새 목록의 같은 이름 업무에 다시 이음 ' + st.relinked + '개' : '') +
+        (st.unlinked ? ' · 업무 목록과의 연결만 풀림 ' + st.unlinked + '개(업무 이름은 그대로)' : '') : '업무 자료화 — 아직 없음',
+      !wasSample && db.docs.length ? '문서 목록 ' + db.docs.length + '개 — 새 업무의 「관련 문서」 칸으로 다시 이음' : null,
+      '설정(계산 기준 · AI 연결)'
+    ].filter(Boolean);
+    var preview = r.tasks.slice(0, 8).map(function (t) { return t.name; }).join(' · ') + (r.tasks.length > 8 ? ' 외 ' + (r.tasks.length - 8) + '개' : '');
+    var dlg = h('dialog', { class: 'dialog', id: 'replaceDialog', 'aria-labelledby': 'replaceTitle' });
+    function close() { try { dlg.close(); } catch (e) { /* 이미 닫힘 */ } dlg.remove(); }
+    dlg.addEventListener('cancel', function (e) { e.preventDefault(); close(); });
+    add(dlg, h('div', { class: 'dialog-body' },
+      h('h2', { id: 'replaceTitle' }, it ? '업무 목록을 「' + it.fileName + '」의 ' + r.tasks.length + '개로 바꿀까요?' : '업무 목록을 비울까요?'),
+      it ? h('p', null, '지금 목록에 합치지 않고, 이 파일의 업무만 남깁니다.' + (st.dup ? ' 같은 이름 ' + st.dup + '개는 한 번만 넣습니다.' : '')) : null,
+      it ? h('p', { class: 'note' }, '새 목록: ' + preview) : null,
+      it && it.result.det.simple ? h('p', { class: 'alert info' }, it.result.det.warnings[0]) : null,
+      h('h3', null, '지워지는 것'), h('ul', { class: 'dlg-gone' }, gone.map(function (x) { return h('li', null, x); })),
+      h('h3', null, '남는 것'), h('ul', { class: 'dlg-stay' }, stay.map(function (x) { return h('li', null, x); })),
+      h('p', { class: 'note' }, '되돌릴 수 없습니다. 지금 목록이 아깝다면 먼저 「설정 › JSON 백업」을 받아 두세요.'),
+      h('div', { class: 'dialog-actions' },
+        h('button', { type: 'button', class: 'btn', onclick: close }, '취소'),
+        h('button', { type: 'button', class: 'btn btn-primary', id: 'replaceOk', onclick: function () { close(); applyTaskReplace(it); } }, it ? '업무 ' + r.tasks.length + '개로 바꾸기' : '업무 목록 비우기'))));
+    document.body.appendChild(dlg);
+    if (dlg.showModal) dlg.showModal(); else dlg.setAttribute('open', '');
+  }
+  function applyTaskReplace(it) {
+    var wasSample = db.sample;
+    var r = L.replaceTasks(db, it ? it.result.tasks : [], { dropDocs: wasSample });
+    db.tasks = r.tasks; db.core = []; db.links = {}; db.flows = {}; db.lessons = {}; db.docs = r.docs; db.works = r.works;
+    if (db.tasks.length && db.docs.length) db.links = L.autoLink(db.tasks, db.docs, {}).links;
+    if (db.tasks.length) db.core = L.recommendCore(L.scoreTasks(db.tasks, db.settings), settings().coreTarget);
+    leaveSample();
+    if (wasSample) { db.files = []; db.checked = {}; }
+    if (it) { db.files.push({ name: it.fileName, kind: '업무 목록(바꾸기)', rows: r.tasks.length, at: today() }); db.taskSource = { name: it.fileName, rows: r.tasks.length, at: today() }; }
+    else db.taskSource = null;
+    ui.pend.task = null; ui.flowTask = ''; ui.eduTask = ''; ui.cat = ''; ui.taskMode = null;
+    save(); render();
+    toast(it ? '업무 목록을 「' + it.fileName + '」의 ' + r.tasks.length + '개로 바꿨습니다' + (r.stat.dup ? '(같은 이름 ' + r.stat.dup + '개는 한 번만)' : '') + '. 업무 자료화는 그대로입니다.'
+      : '업무 목록을 비웠습니다. 업무 자료화는 그대로입니다.');
   }
   function commitTasks(it) {
+    if (it.from === 'work' || taskMode() === 'replace') { confirmTaskReplace(it); return; }
     var r = it.result, m = L.mergeTasks(db, r.tasks);
     db.tasks = m.tasks; db.core = m.core; db.links = m.links;
     if (db.docs.length) db.links = L.autoLink(db.tasks, db.docs, db.links).links;
     if (!db.core.length) db.core = L.recommendCore(L.scoreTasks(db.tasks, db.settings), settings().coreTarget);
-    db.sample = false;
+    leaveSample();
     db.files.push({ name: it.fileName, kind: '업무 목록', rows: r.tasks.length, at: today() });
+    db.taskSource = { name: it.fileName, rows: db.tasks.length, at: today() };
     ui.pend.task = null; save();
     toast('업무 ' + r.tasks.length + '개 반영 — 새 업무 ' + m.stat.added + ' · 이어 쓴 업무 ' + m.stat.kept + (m.stat.removed ? ' · 목록에서 빠져 지운 업무 ' + m.stat.removed : '') + (m.stat.keptForFlow ? ' · 흐름도가 있어 남긴 업무 ' + m.stat.keptForFlow : ''));
     render();
@@ -153,7 +231,7 @@
     var m = L.mergeDocs(db.docs, it.result.docs);
     db.docs = m.docs;
     var al = L.autoLink(db.tasks, db.docs, db.links); db.links = al.links;
-    db.sample = false;
+    leaveSample();
     db.files.push({ name: it.fileName, kind: '문서 목록', rows: it.result.docs.length, at: today() });
     ui.pend.doc = null; save();
     toast('문서 ' + it.result.docs.length + '개 반영 — 새 문서 ' + m.stat.added + ' · 고친 문서 ' + m.stat.updated + ' · 업무 목록의 관련 문서 칸으로 연결 ' + al.added + '건');
@@ -185,8 +263,9 @@
     var sheetSel = h('select', { 'aria-label': '시트' });
     it.sheets.forEach(function (s) { var o = h('option', { value: s.name }, s.name); if (s.name === it.sheet) o.selected = true; sheetSel.appendChild(o); });
     sheetSel.addEventListener('change', function () { it.sheet = sheetSel.value; it.overrides = {}; reparse(it); render(); });
-    var hdr = det.headerRow >= 0 ? (it.aoa[det.headerRow] || []) : (it.aoa[0] || []);
-    var ex = it.aoa[(det.headerRow >= 0 ? det.headerRow : 0) + 1] || [];
+    var hRow = det.headerRow >= 0 ? det.headerRow : det.guessRow >= 0 ? det.guessRow : 0;
+    var hdr = it.aoa[hRow] || [];
+    var ex = it.aoa[det.simple && det.headerRow < 0 ? 0 : hRow + 1] || [];
     var mapGrid = h('div', { class: 'map-grid' });
     K.fields.forEach(function (f) {
       var sel = h('select', { 'aria-label': f.label + ' 열' });
@@ -207,22 +286,25 @@
     var preview = it.kind === 'task'
       ? table(['구분', '업무명', '주기', '소요 시간', '직책', '관련 문서'], list.slice(0, 6).map(function (t) { return [t.category, t.name, t.cycle, t.hours, t.role, t.docsText]; }))
       : table(['문서번호', '문서명', '종류', '버전', '개정일', '담당'], list.slice(0, 6).map(function (d) { return [d.code, d.name, d.kind || '(미정)', d.version, d.revised, d.owner]; }));
-    var ready = !det.missing.length && det.headerRow >= 0 && list.length;
-    return h('section', { class: 'card' }, h('h2', null, '열 연결 확인 — ' + it.fileName),
+    var ready = pendReady(it);
+    var replace = it.kind === 'task' && (it.from === 'work' || taskMode() === 'replace');
+    return h('section', { class: 'card', id: 'pendCard' }, h('h2', null, '열 연결 확인 — ' + it.fileName),
+      it.kind === 'task' && db.tasks.length ? h('p', { class: 'note' }, '반영 방식: ' + (replace ? '바꾸기 — 지금 업무 목록 ' + db.tasks.length + '개를 빼고 이 파일의 업무만 남김(누르면 확인 창)' : '합치기 — 같은 업무명은 이어 쓰고 새 업무를 더함')) : null,
       h('div', { class: 'form-grid' },
         fld('시트', sheetSel, it.sheets.length > 1 ? K.label + ' 시트를 자동으로 골랐습니다.' : null),
         h('div', { class: 'field span2' }, h('span', null, '읽은 결과'),
-          h('div', null, det.headerRow < 0 ? '머리행을 못 찾음' : '머리행 ' + (det.headerRow + 1) + '행 · ' + K.label.replace(' 목록', '') + ' ' + list.length + '개 · 건너뛴 행 ' + r.skipped))),
+          h('div', null, det.simple ? '제목 줄 없는 목록(' + L.colName(det.map.name) + '열) · ' + K.label.replace(' 목록', '') + ' ' + list.length + '개 · 건너뛴 행 ' + r.skipped
+            : det.headerRow < 0 ? '머리행을 못 찾음' : '머리행 ' + (det.headerRow + 1) + '행 · ' + K.label.replace(' 목록', '') + ' ' + list.length + '개 · 건너뛴 행 ' + r.skipped))),
       det.warnings.map(function (w) { return h('p', { class: 'alert warn' }, w); }),
       h('h3', null, '열 연결'), mapGrid,
       r.warnings.length ? h('details', { class: 'warn-list', open: r.warnings.length < 6 ? true : null }, h('summary', null, '행 점검 알림 ' + r.warnings.length + '건'), h('ul', null, r.warnings.map(function (w) { return h('li', null, w); }))) : null,
       list.length ? [h('h3', null, '앞부분 미리 보기'), preview] : null,
       h('div', { class: 'btn-row', style: 'margin-top:12px' },
-        h('button', { type: 'button', class: 'btn btn-primary', disabled: !ready, onclick: function () { if (it.kind === 'task') commitTasks(it); else commitDocs(it); } }, K.label + ' ' + list.length + '개 반영'),
+        h('button', { type: 'button', class: 'btn btn-primary', disabled: !ready, onclick: function () { if (it.kind === 'task') commitTasks(it); else commitDocs(it); } }, replace ? '업무 목록 ' + list.length + '개로 바꾸기' : K.label + ' ' + list.length + '개 반영'),
         h('button', { type: 'button', class: 'btn', onclick: function () { ui.pend[it.kind] = null; render(); } }, '취소')));
   }
   function dropZone(kind, label, note) {
-    var input = h('input', { type: 'file', accept: '.xlsx,.xlsm,.xls,.csv' });
+    var input = h('input', { type: 'file', accept: '.xlsx,.xlsm,.xls,.csv', 'aria-label': label });
     input.addEventListener('change', function () { handleFile(input.files, kind); input.value = ''; });
     var drop = h('div', { class: 'drop' }, h('label', { class: 'btn btn-primary' }, input, label), h('span', { class: 'note' }, note));
     drop.addEventListener('dragover', function (e) { e.preventDefault(); drop.classList.add('over'); });
@@ -236,7 +318,7 @@
     var out = [pageHead('준비', '업무 목록 · 문서 목록 가져오기', '팀에서 정리해 둔 품질 업무 엑셀(업무명 · 주기 · 소요 시간 · 직책)과 문서 목록을 그대로 넣어 주세요. 제목 줄 아래의 머리행을 알아서 찾습니다.'),
       h('section', { class: 'card' }, h('h2', null, '일하는 순서'),
         h('ol', { class: 'steps' },
-          h('li', null, h('strong', null, '업무 목록 가져오기'), ' — 52가지 업무 엑셀(필수: 업무명 · 주기 · 소요 시간 · 직책, 있으면: 구분 · 관련 문서)'),
+          h('li', null, h('strong', null, '업무 목록 가져오기'), ' — 업무 엑셀(필수: 업무명, 있으면: 주기 · 소요 시간 · 직책 · 구분 · 관련 문서)'),
           h('li', null, h('a', { href: '#/core' }, '① 핵심 업무 선정'), ' — 빈도×소요 시간 · 신입 관련성 · 고객 영향으로 점수를 매겨 10~15개 고르기'),
           h('li', null, h('a', { href: '#/docs' }, '② 문서 맵'), ' — 문서 목록(정형 · 비정형 · 형식)을 등록하고 업무와 잇기, 누락 · 고아 문서 · 오래된 버전 확인'),
           h('li', null, h('a', { href: '#/flow' }, '③ 업무 흐름도'), ' — 핵심 업무마다 단계 표를 적으면 직책별 칸으로 나뉜 흐름도가 그려짐(절차서 문단을 AI 로 표로 바꾸기 가능)'),
@@ -246,14 +328,17 @@
           h('a', { class: 'btn', href: 'samples/' + encodeURIComponent('품질경영팀_업무목록_가상예시.xlsx'), download: '' }, '샘플 업무 목록 엑셀'),
           h('a', { class: 'btn', href: 'samples/' + encodeURIComponent('품질문서_목록_가상예시.xlsx'), download: '' }, '샘플 문서 목록 엑셀'))),
       h('section', { class: 'card' }, h('h2', null, '1. 업무 목록 엑셀'),
+        modeRadios(),
         dropZone('task', '업무 목록 엑셀 고르기', '또는 파일을 여기로 끌어다 놓아 주세요.'),
         h('ul', { class: 'note' },
+          h('li', null, '꼭 있어야 하는 열은 업무명 하나입니다. 주기 · 소요 시간 · 직책 · 구분 · 관련 문서는 있으면 읽습니다(없으면 점수 계산에서 빈칸).'),
+          h('li', null, '제목 줄 없이 업무 이름만 한 열로 죽 적은 목록도 읽습니다(글자가 든 첫 열).'),
           h('li', null, '열 이름이 조금 달라도(「업무 항목」「빈도」「공수」「담당자」 등) 찾습니다. 못 찾은 열은 아래 「열 연결」에서 골라 주세요.'),
           h('li', null, '주기는 「매일 · 주 1회 · 월 2~3회 · 분기 · 반기 · 연 1회 · 수시」, 소요 시간은 「30분 · 2시간 · 1시간 30분 · 1일」처럼 적힌 그대로 읽습니다. 수시 업무를 1년에 몇 번으로 칠지는 설정에서 바꿉니다.'),
           h('li', null, '「구분」이 묶음 첫 줄에만 있어도(병합 셀) 아래 줄에 이어 씁니다. 같은 업무명이 두 번 있으면 첫 줄만 씁니다.'),
-          h('li', null, '다시 가져와도 업무명이 같으면 핵심 업무 선택 · 점수 · 흐름도 · 교육 한 장이 그대로 이어집니다.'),
+          h('li', null, '「합치기」는 업무명이 같으면 핵심 업무 선택 · 점수 · 흐름도 · 교육 한 장을 그대로 잇고, 흐름도가 있는 업무는 「최근 목록에 없음」으로 남깁니다. 「바꾸기」는 지금 목록을 모두 빼고 이 파일의 업무만 남깁니다(업무 자료화는 그대로).'),
           h('li', null, '파일은 서버로 보내지 않고 이 브라우저 안에서만 읽습니다.'))),
-      ui.pend.task ? pendingCard(ui.pend.task) : null,
+      ui.pend.task && ui.pend.task.from !== 'work' ? pendingCard(ui.pend.task) : null,
       h('section', { class: 'card' }, h('h2', null, '2. 문서 목록 엑셀 (선택 — ② 문서 맵 화면에서 직접 넣어도 됩니다)'),
         dropZone('doc', '문서 목록 엑셀 고르기', '문서번호 · 문서명(필수) · 종류 · 버전 · 개정일 · 담당'),
         h('p', { class: 'note' }, '종류 칸이 없거나 비어 있으면 이름으로 짐작합니다(매뉴얼 · 절차서 → 정형, Flow Chart · 관리계획서 · PFMEA · 검사기준서 → 형식, PPT · 교육자료 · 지침서 → 비정형). 반영하면 업무 목록의 「관련 문서」 칸으로 업무와 자동으로 잇습니다.')),
@@ -277,6 +362,18 @@
           } }, '모든 데이터 지우기')))
         : h('p', { class: 'note' }, '아직 없습니다.')));
     return out;
+  }
+  function modeRadios() {
+    if (!db.tasks.length) return null;
+    var cur = taskMode();
+    function opt(v, label, note) {
+      var r = h('input', { type: 'radio', name: 'taskMode', value: v }); r.checked = cur === v;
+      r.addEventListener('change', function () { if (r.checked) { ui.taskMode = v; render(); } });
+      return h('label', { class: 'mode-opt' }, r, h('span', null, h('strong', null, label), ' — ', note));
+    }
+    return h('fieldset', { class: 'mode-set' }, h('legend', null, '지금 업무 목록 ' + db.tasks.length + '개' + (taskSourceText() ? '(' + taskSourceText() + ')' : '') + '와'),
+      opt('replace', '바꾸기', '지금 목록을 모두 빼고 이 파일의 업무만 남김' + (db.sample ? ' (가상 샘플이라 기본값)' : '')),
+      opt('merge', '합치기', '같은 업무명은 이어 쓰고 새 업무를 더함'));
   }
   function uniqCount(a) { var o = {}; a.forEach(function (x) { if (x) o[x] = 1; }); return Object.keys(o).length; }
 
@@ -869,6 +966,7 @@
         h('li', null, h('a', { href: '#/export' }, '④ 내보내기'), ' — Word 업무 방법서 · Excel 단계표 · 인수인계 체크리스트 · 1장 요약 · 인쇄')),
       h('div', { class: 'btn-row' }, h('button', { type: 'button', class: 'btn btn-primary', onclick: function () { loadSample('#/work'); } }, '샘플로 해 보기(가상 「수입검사 부적합품 처리」)'))));
     out.push(newWorkCard());
+    if (ui.pend.task && ui.pend.task.from === 'work') out.push(pendingCard(ui.pend.task));
     var w = curWork();
     if (!w) return out;
     out.push(workBar(w), materialsCard(w), imagesCard(w), nextLink('#/interview', '② 담당자 인터뷰로'));
@@ -882,6 +980,15 @@
       taskSel = h('select', { 'aria-label': '업무 목록에서 고르기' }, h('option', { value: '' }, '— 업무 목록(1단계)에서 고르기 —'), db.tasks.map(function (t) { return h('option', { value: t.id }, t.name + (t.role ? ' · ' + t.role : '')); }));
       taskSel.addEventListener('change', function () { var t = taskById(taskSel.value); if (t) { name.value = t.name; if (!owner.value) owner.value = t.role || ''; } });
     }
+    var fileIn = h('input', { type: 'file', accept: '.xlsx,.xlsm,.xls,.csv', 'aria-label': '업무 목록 파일로 바꾸기' });
+    fileIn.addEventListener('change', function () { handleFile(fileIn.files, 'task', 'work'); fileIn.value = ''; });
+    var listTools = h('div', { class: 'btn-row task-tools' },
+      h('label', { class: 'btn btn-sm', id: 'taskFileBtn' }, fileIn, db.tasks.length ? '업무 목록 파일로 바꾸기' : '업무 목록 파일 넣기'),
+      db.tasks.length ? h('button', { type: 'button', class: 'btn btn-sm btn-danger', id: 'taskClearBtn', onclick: function () { confirmTaskReplace(null); } }, '업무 목록 비우기') : null,
+      h('span', { class: 'note' }, 'xlsx · xls · csv — 업무명 열만 있으면 됩니다(지금 목록에 합치지 않고 바꿈)'));
+    var selHint = db.taskSource ? '「' + db.taskSource.name + '」에서 넣은 업무 ' + db.tasks.length + '가지'
+      : db.sample ? '가상 샘플 업무 목록 ' + db.tasks.length + '가지 — 내 업무 목록은 아래 「업무 목록 파일로 바꾸기」'
+      : '1단계에서 넣은 업무 목록 ' + db.tasks.length + '가지';
     function create() {
       var n = name.value.trim();
       if (!n) { toast('업무 이름을 적어 주세요.', true); name.focus(); return; }
@@ -905,7 +1012,7 @@
       list,
       h('datalist', { id: 'taskNames' }, db.tasks.map(function (t) { return h('option', { value: t.name }); })),
       h('div', { class: 'form-grid', style: 'margin-top:12px' },
-        taskSel ? fld('업무 목록에서 고르기', taskSel, '1단계에서 넣은 52가지 업무 목록') : null,
+        taskSel ? h('div', { class: 'field' }, fld('업무 목록에서 고르기', taskSel, selHint), listTools) : h('div', { class: 'field' }, h('span', null, '업무 목록(선택)'), listTools),
         fld('업무 이름', name), fld('담당자(선택)', owner, '인터뷰할 사람 · 직책')),
       h('div', { class: 'btn-row', style: 'margin-top:10px' }, h('button', { type: 'button', class: 'btn' + (db.works.length ? '' : ' btn-primary'), onclick: create }, '이 업무로 시작')));
   }
@@ -1361,10 +1468,12 @@
     var chip = document.getElementById('dataChip');
     chip.textContent = w ? '자료화: ' + w.name + (db.works.length > 1 ? ' 외 ' + (db.works.length - 1) : '') : '자료화할 업무 없음';
     chip.setAttribute('href', '#/work');
-    if (db.tasks.length) add(chip, h('span', { class: 'dim' }, '업무 목록 ' + db.tasks.length + ' · 흐름도 ' + flows));
-    var b = document.getElementById('sampleBanner');
-    b.hidden = !db.sample;
-    b.textContent = '지금 보시는 것은 가상 샘플입니다 — 「수입검사 부적합품 처리」의 절차서 · 체크리스트 · 시스템 입력 항목 · 화면 그림 · 담당자 답변 · AI 답은 모두 지어낸 예시이고, 기존 도구의 업무 52개 · 문서 24개 · 흐름도 3개도 가상입니다. 실제 자료를 넣기 전에 업무를 지우거나 「업무 목록 가져오기 › 모든 데이터 지우기」를 해 주세요.';
+    if (db.tasks.length) add(chip, h('span', { class: 'dim' }, '업무 목록 ' + db.tasks.length + (db.taskSource ? ' · 내 파일 ' + db.taskSource.name : db.sample ? '(샘플)' : '') + (flows ? ' · 흐름도 ' + flows : '')));
+    var b = document.getElementById('sampleBanner'), SCn = window.QWSampleCapture && window.QWSampleCapture.NAME;
+    var sw = !db.sample && db.sampleWorks && db.works.some(function (x) { return x.name === SCn; });
+    b.hidden = !db.sample && !sw;
+    b.textContent = db.sample ? '지금 보시는 것은 가상 샘플입니다 — 「수입검사 부적합품 처리」의 절차서 · 체크리스트 · 시스템 입력 항목 · 화면 그림 · 담당자 답변 · AI 답은 모두 지어낸 예시이고, 기존 도구의 업무 52개 · 문서 24개 · 흐름도 3개도 가상입니다. 내 업무 목록은 ① 화면의 「업무 목록 파일로 바꾸기」로 넣어 주세요.'
+      : '업무 목록은 내 것으로 바꿨습니다. 업무 자료화의 「' + SCn + '」는 아직 가상 샘플(지어낸 자료 · 답변 · 초안)입니다 — 필요 없으면 ① 화면에서 그 업무를 지워 주세요.';
     main.innerHTML = '';
     add(main, p.fn());
     if (p.id === 'edu') fillPaperFlow(taskById(ui.eduTask));

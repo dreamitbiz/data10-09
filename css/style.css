@@ -519,3 +519,14 @@ tr.row-guess td { background: #fff7e6; }
   .mstep details { display: none !important; }
   .ref-chip { border-width: 1px; }
 }
+
+/* 업무 목록 바꾸기 · 비우기 (2026-10-28 학생 요청) */
+.task-tools { margin-top: 6px; gap: 6px; align-items: center; }
+.task-tools .note { font-size: .82rem; flex-basis: 100%; }
+.mode-set { border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 14px 10px; margin: 0 0 12px; }
+.mode-set legend { font-weight: 700; padding: 0 4px; }
+.mode-opt { display: flex; gap: 8px; align-items: flex-start; padding: 4px 0; cursor: pointer; }
+.mode-opt input { margin-top: 4px; }
+.dialog h3 { margin: 14px 0 4px; font-size: 1rem; }
+.dialog ul { margin: 0; padding-left: 20px; }
+.dialog .dlg-gone li::marker { color: var(--danger); }
