@@ -3,20 +3,20 @@
    뼈대(사이드 메뉴·가져오기·열 연결·AI 패널·내보내기)는 같은 과정의 data10-11 에서 가져왔습니다. */
 (function () {
   'use strict';
-  var L = window.QWLogic, S = window.QWStore, AIP = window.AIPanel;
+  var L = window.QWLogic, S = window.QWStore, AIP = window.AIPanel, CQ = window.QWCapture;
   /* 판 맞추기 — 브라우저가 옛 logic.js 와 새 app.js 를 섞어 쓰면(Pages 캐시) 버튼과 결과가 어긋날 수 있어, 섞였으면 계산하지 않고 새로고침을 안내합니다.
      판은 scripts/bump-version.mjs 로 index.html(?v=) · logic.js 와 함께 올립니다. */
-  var APP_VERSION = '2026-10-27.1';
-  if (!L || L.VERSION !== APP_VERSION) {
+  var APP_VERSION = '2026-10-28.1';
+  if (!L || L.VERSION !== APP_VERSION || !CQ || CQ.VERSION !== APP_VERSION) {
     var m0 = document.getElementById('main') || document.body;
     m0.innerHTML = '<section class="card" id="versionMismatch"><h1>새 판이 나왔습니다 — 새로고침(Ctrl+F5)해 주세요</h1><p class="alert warn">이 브라우저가 옛 파일과 새 파일을 섞어 불러왔습니다(js/logic.js ' +
-      (L && L.VERSION ? L.VERSION : '옛 판') + ' · 화면 ' + APP_VERSION + '). 이대로 계산하면 버튼과 결과가 어긋날 수 있어 멈췄습니다.</p>' +
+      (L && L.VERSION ? L.VERSION : '옛 판') + ' · js/capture.js ' + (CQ && CQ.VERSION ? CQ.VERSION : '옛 판') + ' · 화면 ' + APP_VERSION + '). 이대로 계산하면 버튼과 결과가 어긋날 수 있어 멈췄습니다.</p>' +
       '<p>Windows 는 <b>Ctrl+F5</b>, Mac 은 <b>Cmd+Shift+R</b> 을 한 번 눌러 주세요. 쌓아 둔 자료는 지워지지 않습니다.</p></section>';
     return;
   }
   (function () { var ft = document.querySelector('.site-footer .inner') || document.querySelector('.site-footer'); if (!ft) return; var s = document.createElement('span'); s.className = 'ver'; s.textContent = ' · 판 ' + APP_VERSION; ft.appendChild(s); })();
   var db = S.loadDb();
-  var ui = { pend: { task: null, doc: null }, errors: [], cat: '', onlyCore: false, docTab: 'map', allTasks: false, kindFilter: '', flowTask: '', eduTask: '', aiFlowAnswer: '', aiFlowParsed: null, aiLessonAnswer: '', editDoc: null };
+  var ui = { pend: { task: null, doc: null }, errors: [], cat: '', onlyCore: false, docTab: 'map', allTasks: false, kindFilter: '', flowTask: '', eduTask: '', aiFlowAnswer: '', aiFlowParsed: null, aiLessonAnswer: '', editDoc: null, draftAnswer: '', draftParsed: null, qAnswer: '', qParsed: null, qPick: [], onlyOpen: false, noticeClosed: false };
   var main = document.getElementById('main');
   function today() { var d = new Date(); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
 
@@ -165,13 +165,20 @@
     var back = XLSX.read(XLSX.write(wb, { bookType: 'xlsx', type: 'array' }), { type: 'array', cellDates: true });
     return XLSX.utils.sheet_to_json(back.Sheets[back.SheetNames[0]], { header: 1, raw: true, defval: null });
   }
-  function loadSample() {
-    if (db.tasks.length && !db.sample && !confirm('지금 데이터를 지우고 가상 샘플(업무 52 · 문서 24 · 흐름도 3)을 불러올까요? 먼저 설정에서 JSON 백업을 받아 두면 안전합니다.')) return;
+  /* 샘플 — 1단계 가상 업무 52 · 문서 24 · 흐름도 3 + 업무 자료화 한 바퀴(「수입검사 부적합품 처리」). target: 넘어갈 화면 */
+  function loadSample(target) {
+    target = typeof target === 'string' ? target : '#/core';
+    if ((db.tasks.length && !db.sample || db.works.length && !db.sample) && !confirm('지금 데이터를 지우고 가상 샘플을 불러올까요? 먼저 설정에서 JSON 백업을 받아 두면 안전합니다.')) return;
     // 앱이 실제 파일을 읽을 때와 같은 길로 — 엑셀 통합문서로 만들었다가 다시 읽습니다
     db = window.QWSample.buildDb(L, { taskAoa: roundTrip(window.QWSample.taskAoa(), '업무 목록'), docAoa: roundTrip(window.QWSample.docAoa(), '문서 목록') });
-    ui.pend = { task: null, doc: null }; ui.flowTask = ''; ui.eduTask = '';
+    db.schema = CQ.SCHEMA;
+    var SC = window.QWSampleCapture, t = db.tasks.filter(function (x) { return x.name === '부적합품 처리'; })[0];
+    var w = SC.buildWork(CQ, { id: 'W1', taskId: t ? t.id : '' });
+    db.works = [w]; db.curWork = w.id;
+    window.QWImages.put(w.images[0].key, SC.CAPTURE_URL);
+    ui.pend = { task: null, doc: null }; ui.flowTask = ''; ui.eduTask = ''; ui.draftParsed = null; ui.draftAnswer = ''; ui.qParsed = null;
     save(); toast('가상 샘플을 불러왔습니다.');
-    if (location.hash === '#/core') render(); else location.hash = '#/core';
+    if (location.hash === target) render(); else location.hash = target;
   }
   function pendingCard(it) {
     var r = it.result, det = r.det, K = KIND[it.kind];
@@ -265,8 +272,8 @@
           table(['파일', '종류', '행', '가져온 날'], db.files.slice().reverse().map(function (f) { return [f.name, f.kind, f.rows, f.at]; }), { num: [0, 0, 1, 0] })) : null,
         h('div', { class: 'btn-row', style: 'margin-top:12px' },
           h('button', { type: 'button', class: 'btn btn-danger', onclick: function () {
-            if (!confirm('이 브라우저에 쌓인 업무 · 문서 · 흐름도 · 교육 자료 · 설정을 모두 지울까요? (되돌릴 수 없습니다. 먼저 설정 화면에서 JSON 백업을 받아 두면 안전합니다)')) return;
-            db = L.emptyDb(); S.clearDb(); save(); render();
+            if (!confirm('이 브라우저에 쌓인 업무 · 문서 · 흐름도 · 교육 자료 · 업무 자료화(자료 · 답변 · 초안 · 사진) · 설정을 모두 지울까요? (되돌릴 수 없습니다. 먼저 설정 화면에서 JSON 백업을 받아 두면 안전합니다)')) return;
+            db = CQ.emptyDb(); S.clearDb(); window.QWImages.clear(); save(); render();
           } }, '모든 데이터 지우기')))
         : h('p', { class: 'note' }, '아직 없습니다.')));
     return out;
@@ -802,6 +809,488 @@
       h('div', { class: 'btn-row', style: 'margin-top:8px' }, h('button', { type: 'button', class: 'btn', onclick: function () { apply(ans.value); } }, '읽어서 반영')));
   }
 
+  /* ══ 업무 경험 수집 · AI 업무 자료화 (2026-10-28 방향 수정) ═══════════
+     ① 업무 고르기 · 자료 넣기 → ② 담당자 인터뷰 → ③ 초안 만들기(AI) → ④ 내보내기.
+     계산 · 검사는 js/capture.js(QWCapture), 사진은 js/store.js 의 QWImages(IndexedDB). 기존 1단계 화면은 「기존 도구」 메뉴로 그대로 둡니다. */
+  var C = window.QWCapture, IMG = window.QWImages;
+  function curWork() {
+    var w = db.works.filter(function (x) { return x.id === db.curWork; })[0] || db.works[0] || null;
+    if (w) db.curWork = w.id;
+    return w;
+  }
+  function workTask(w) { return w && w.taskId ? taskById(w.taskId) : null; }
+  function basisTag(b) { return h('span', { class: 'tag basis basis-' + b }, C.BASIS_LABEL[b]); }
+  function refChip(w, id) { return h('span', { class: 'ref-chip ref-' + id.charAt(0), title: C.refLabel(w, id) }, id); }
+  function goTo(hash, id) { if (location.hash === hash) render(); else location.hash = hash; if (id) setTimeout(function () { var x = document.getElementById(id); if (x) x.scrollIntoView(); }, 40); }
+  function noWork() {
+    return h('section', { class: 'card empty' }, h('p', null, '아직 자료화할 업무가 없습니다.'),
+      h('div', { class: 'btn-row', style: 'justify-content:center' },
+        h('a', { class: 'btn btn-primary', href: '#/work' }, '① 업무 고르기로'),
+        h('button', { type: 'button', class: 'btn', onclick: function () { loadSample('#/work'); } }, '샘플로 해 보기')));
+  }
+  /* 화면 맨 위 — 지금 업무 고르기 + 진행 표시 */
+  function workBar(w) {
+    var sel = h('select', { 'aria-label': '자료화할 업무' }, db.works.map(function (x) { var o = h('option', { value: x.id }, x.name); if (x.id === w.id) o.selected = true; return o; }));
+    sel.addEventListener('change', function () { db.curWork = sel.value; ui.draftParsed = null; ui.draftAnswer = ''; ui.qParsed = null; save(); render(); });
+    var p = C.progress(w), t = workTask(w);
+    return h('section', { class: 'card work-bar no-print' },
+      h('div', { class: 'filters' }, fld('자료화할 업무', sel),
+        h('div', { class: 'field' }, h('span', null, '진행'), h('div', { class: 'prog-tags' },
+          h('span', { class: 'tag' + (p.materials ? ' ok' : '') }, '자료 ' + p.materials + (p.images ? ' · 사진 ' + p.images : '')),
+          h('span', { class: 'tag' + (p.answered ? ' ok' : '') }, '답변 ' + p.answered + '/' + p.questions + (p.transcripts ? ' · 설명 ' + p.transcripts : '')),
+          h('span', { class: 'tag' + (p.versions ? ' ok' : '') }, p.versions ? '초안 v' + w.current + ' · 단계 ' + p.steps : '초안 없음'),
+          p.steps ? h('span', { class: 'tag' + (p.confirmed === p.steps ? ' ok' : '') }, '담당자 확인 ' + p.confirmed + '/' + p.steps) : null)),
+        t ? h('div', { class: 'field' }, h('span', null, '업무 목록(1단계)'), h('div', null, (t.cycle || '주기 미상') + ' · 1회 ' + (t.hours || '미상') + ' · ' + (t.role || '직책 미상'))) : null));
+  }
+  function nextLink(href, label) { return h('div', { class: 'btn-row next-row no-print' }, h('a', { class: 'btn btn-primary btn-big', href: href }, label)); }
+
+  /* ── ① 업무 고르기 · 자료 넣기 ─────────── */
+  function loadNotice() {
+    var n = S.loadNotice();
+    if (!n || ui.noticeClosed) return null;
+    var close = h('button', { type: 'button', class: 'btn btn-sm', onclick: function () { ui.noticeClosed = true; render(); } }, '닫기');
+    if (n === 'upgraded') return h('section', { class: 'card notice', id: 'upgradeNotice' }, h('h2', null, '도구가 새 방향으로 바뀌었습니다 (2026-10-28)'),
+      h('p', null, '과제 방향이 「업무 경험 수집 및 AI 기반 디지털 업무 자료화」로 바뀌어, 첫 화면이 「업무 하나 → 자료 · 담당자 경험 → AI 초안 → 업무 방법서」 순서가 되었습니다.'),
+      h('p', null, '전에 넣은 업무 목록 · 문서 목록 · 흐름도 · 교육 자료는 지우지 않았습니다. 왼쪽 메뉴 「기존 도구(1단계)」에서 그대로 볼 수 있고, 아래에서 업무 목록의 업무를 골라 자료화를 시작할 수 있습니다.'), close);
+    if (n === 'broken') return h('section', { class: 'card notice warn', id: 'brokenNotice' }, h('h2', null, '저장된 자료를 읽지 못해 새로 시작했습니다'),
+      h('p', null, '이 브라우저에 저장된 자료가 망가져 있어(저장 중 끊김 등) 열 수 없었습니다. 옛 자료는 지우지 않고 따로 남겨 두었습니다.'),
+      h('div', { class: 'btn-row' },
+        h('button', { type: 'button', class: 'btn', onclick: function () { var r = S.brokenRaw(); if (r) download('품질업무_읽지못한자료_' + today() + '.json', new Blob([r], { type: 'application/json' })); } }, '읽지 못한 자료 내려받기'),
+        h('button', { type: 'button', class: 'btn btn-danger', onclick: function () { if (confirm('따로 남겨 둔 옛 자료를 지울까요?')) { S.clearBroken(); ui.noticeClosed = true; render(); } } }, '옛 자료 지우기'), close));
+    return null;
+  }
+  function pageWork() {
+    var out = [pageHead('①', '업무 고르기 · 자료 넣기', '자료화할 업무 하나를 고르고, 지금 있는 업무 자료와 화면 캡처 · 사진을 넣습니다. 파일은 서버로 보내지 않고 이 브라우저 안에서만 읽고 저장합니다.'), loadNotice()];
+    out.push(h('section', { class: 'card' }, h('h2', null, '일하는 순서'),
+      h('ol', { class: 'steps' },
+        h('li', null, h('strong', null, '업무 고르기 · 자료 넣기'), ' — 절차서 · 지침서 · 체크리스트 · 기록 양식 · 시스템 입력 항목 · 업무 순서 자료(붙여 넣기 · txt · docx · xlsx), 캡처 · 사진'),
+        h('li', null, h('a', { href: '#/interview' }, '② 담당자 인터뷰'), ' — 기본 질문지 + 자료를 읽고 AI 가 뽑은 질문(문서와 실제가 다른 곳)에 담당자가 답하기, 말로 한 설명 붙여 넣기. 여러 번에 나눠 채워도 됩니다'),
+        h('li', null, h('a', { href: '#/draft' }, '③ 초안 만들기'), ' — 자료 + 답변을 묶은 프롬프트를 회사가 허용한 AI 에 넣고, 답(JSON)을 붙여 넣으면 흐름도와 단계별 업무 방법서가 됩니다. 단계마다 근거(문서 · 담당자 답변 · AI 추정)와 「담당자 확인」 표시'),
+        h('li', null, h('a', { href: '#/export' }, '④ 내보내기'), ' — Word 업무 방법서 · Excel 단계표 · 인수인계 체크리스트 · 1장 요약 · 인쇄')),
+      h('div', { class: 'btn-row' }, h('button', { type: 'button', class: 'btn btn-primary', onclick: function () { loadSample('#/work'); } }, '샘플로 해 보기(가상 「수입검사 부적합품 처리」)'))));
+    out.push(newWorkCard());
+    var w = curWork();
+    if (!w) return out;
+    out.push(workBar(w), materialsCard(w), imagesCard(w), nextLink('#/interview', '② 담당자 인터뷰로'));
+    return out;
+  }
+  function newWorkCard() {
+    var name = h('input', { placeholder: '예: 수입검사 부적합품 처리', list: 'taskNames', autocomplete: 'off' });
+    var owner = h('input', { placeholder: '예: 검사원 ○○○ (선택)', autocomplete: 'off' });
+    var taskSel = null;
+    if (db.tasks.length) {
+      taskSel = h('select', { 'aria-label': '업무 목록에서 고르기' }, h('option', { value: '' }, '— 업무 목록(1단계)에서 고르기 —'), db.tasks.map(function (t) { return h('option', { value: t.id }, t.name + (t.role ? ' · ' + t.role : '')); }));
+      taskSel.addEventListener('change', function () { var t = taskById(taskSel.value); if (t) { name.value = t.name; if (!owner.value) owner.value = t.role || ''; } });
+    }
+    function create() {
+      var n = name.value.trim();
+      if (!n) { toast('업무 이름을 적어 주세요.', true); name.focus(); return; }
+      var t = taskSel && taskSel.value ? taskById(taskSel.value) : db.tasks.filter(function (x) { return x.name === n; })[0];
+      var w = C.emptyWork(n, { id: C.nextNo('W', db.works), taskId: t ? t.id : '', owner: owner.value, today: today() });
+      w.questions = C.templateQuestions([]);
+      db.works.push(w); db.curWork = w.id; save(); render(); toast('「' + n + '」을(를) 시작했습니다. 아래에 자료를 넣어 주세요.');
+    }
+    var list = db.works.length ? h('div', { class: 'work-list' }, db.works.map(function (x) {
+      var p = C.progress(x), on = x.id === db.curWork;
+      return h('div', { class: 'work-item' + (on ? ' on' : '') },
+        h('button', { type: 'button', class: 'btn btn-sm' + (on ? ' btn-primary' : ''), 'aria-pressed': on ? 'true' : 'false', onclick: function () { db.curWork = x.id; ui.draftParsed = null; save(); render(); } }, x.name),
+        h('span', { class: 'note' }, '자료 ' + p.materials + ' · 답변 ' + p.answered + '/' + p.questions + ' · ' + (p.versions ? '초안 v' + x.current : '초안 없음') + (x.updated ? ' · ' + x.updated : '')),
+        h('button', { type: 'button', class: 'btn btn-sm btn-danger', 'aria-label': x.name + ' 지우기', onclick: function () {
+          if (!confirm('「' + x.name + '」의 자료 · 답변 · 초안을 모두 지울까요?')) return;
+          x.images.forEach(function (p2) { IMG.del(p2.key); });
+          db.works = db.works.filter(function (y) { return y !== x; }); db.curWork = db.works[0] ? db.works[0].id : ''; save(); render();
+        } }, '지우기'));
+    })) : null;
+    return h('section', { class: 'card' }, h('h2', null, db.works.length ? '업무 (' + db.works.length + '개) · 새 업무' : '업무 하나 만들기'),
+      list,
+      h('datalist', { id: 'taskNames' }, db.tasks.map(function (t) { return h('option', { value: t.name }); })),
+      h('div', { class: 'form-grid', style: 'margin-top:12px' },
+        taskSel ? fld('업무 목록에서 고르기', taskSel, '1단계에서 넣은 52가지 업무 목록') : null,
+        fld('업무 이름', name), fld('담당자(선택)', owner, '인터뷰할 사람 · 직책')),
+      h('div', { class: 'btn-row', style: 'margin-top:10px' }, h('button', { type: 'button', class: 'btn' + (db.works.length ? '' : ' btn-primary'), onclick: create }, '이 업무로 시작')));
+  }
+  /* txt 는 UTF-8 이 아니면 EUC-KR(한글 윈도 메모장)로 읽음 */
+  function decodeText(buf) {
+    try { return new TextDecoder('utf-8', { fatal: true }).decode(buf); }
+    catch (e) { try { return new TextDecoder('euc-kr').decode(buf); } catch (e2) { return new TextDecoder('utf-8').decode(buf); } }
+  }
+  function readMaterialFiles(files, w) {
+    Array.prototype.forEach.call(files || [], function (f) {
+      var k = C.fileKind(f.name);
+      if (k === 'image') { addImageFile(f, w); return; }
+      if (k === 'pdf') { toast(f.name + ': PDF 는 이 도구에서 글자를 꺼내지 못합니다. PDF 를 열어 글자를 복사(Ctrl+A → Ctrl+C)해 「붙여 넣기」 칸에 넣어 주세요.', true); return; }
+      if (k !== 'text' && k !== 'docx' && k !== 'xlsx') { toast(f.name + ': 이 형식은 읽지 못합니다. txt · docx · xlsx 로 저장하거나 글자를 복사해 붙여 넣어 주세요.', true); return; }
+      var fr = new FileReader();
+      fr.onload = function () {
+        try {
+          var u8 = new Uint8Array(fr.result), text;
+          if (k === 'text') text = decodeText(u8);
+          else if (k === 'docx') text = C.docxText(u8, XLSX.CFB);
+          else text = C.xlsxText(XLSX.read(u8, { type: 'array' }), XLSX);
+          if (!String(text).trim()) throw new Error('꺼낸 글자가 없습니다(그림만 있는 문서일 수 있습니다). 글자를 복사해 붙여 넣어 주세요.');
+          var m = C.addMaterial(w, { name: f.name.replace(/\.[^.]+$/, ''), text: text, from: f.name }, today());
+          save(); render(); toast(m.id + ' 「' + m.name + '」 ' + text.length.toLocaleString('ko-KR') + '자를 넣었습니다. 종류(' + m.kind + ')가 맞는지 확인해 주세요.');
+        } catch (e) { toast(f.name + ': ' + e.message, true); }
+      };
+      fr.onerror = function () { toast(f.name + ': 파일을 읽지 못했습니다.', true); };
+      fr.readAsArrayBuffer(f);
+    });
+  }
+  function materialsCard(w) {
+    var nameIn = h('input', { placeholder: '예: 부적합품 처리 절차서 4장', autocomplete: 'off' });
+    var kindSel = h('select', { 'aria-label': '자료 종류' }, h('option', { value: '' }, '종류 — 이름으로 짐작'), C.MATERIAL_KINDS.map(function (k) { return h('option', { value: k }, k); }));
+    var text = h('textarea', { rows: 6, placeholder: '절차서 · 지침서 문단, 체크리스트, 양식 항목, 시스템 입력 항목, 업무 순서 메모를 그대로 붙여 넣어 주세요.' });
+    function addPaste() {
+      if (!text.value.trim()) { toast('붙여 넣을 글이 비어 있습니다.', true); text.focus(); return; }
+      var m = C.addMaterial(w, { name: nameIn.value.trim() || '붙여 넣은 자료 ' + (w.materials.length + 1), kind: kindSel.value, text: text.value, from: '붙여 넣기' }, today());
+      save(); render(); toast(m.id + ' 「' + m.name + '」을(를) 넣었습니다.');
+    }
+    var input = h('input', { type: 'file', multiple: true, accept: '.txt,.md,.csv,.docx,.xlsx,.xlsm,.xls,.pdf,image/*' });
+    input.addEventListener('change', function () { readMaterialFiles(input.files, w); input.value = ''; });
+    var drop = h('div', { class: 'drop' }, h('label', { class: 'btn btn-primary' }, input, '자료 파일 고르기'), h('span', { class: 'note' }, 'txt · docx · xlsx (여러 개 가능) — 또는 여기로 끌어다 놓아 주세요. PDF · 한글(hwp)은 글자를 복사해 붙여 넣어 주세요.'));
+    drop.addEventListener('dragover', function (e) { e.preventDefault(); drop.classList.add('over'); });
+    drop.addEventListener('dragleave', function () { drop.classList.remove('over'); });
+    drop.addEventListener('drop', function (e) { e.preventDefault(); drop.classList.remove('over'); readMaterialFiles(e.dataTransfer.files, w); });
+    var t = workTask(w), f = t && db.flows[t.id];
+    var fromFlow = f && f.steps.length ? h('button', { type: 'button', class: 'btn', onclick: function () {
+      var m = C.addMaterial(w, { name: '1단계 흐름도 단계 표 — ' + t.name, kind: '업무 순서 자료', text: C.flowToMaterialText(t, f), from: '1단계 업무 흐름도' }, today());
+      save(); render(); toast(m.id + ' 로 1단계 흐름도를 넣었습니다.');
+    } }, '1단계에서 만든 흐름도를 자료로 넣기') : null;
+    var items = w.materials.map(function (m) {
+      var ta = h('textarea', { rows: 8, 'aria-label': m.id + ' 내용' }); ta.value = m.text;
+      ta.addEventListener('change', function () { m.text = ta.value; w.updated = today(); save(); toast(m.id + ' 내용을 고쳤습니다.'); });
+      var ks = h('select', { 'aria-label': m.id + ' 종류' }, C.MATERIAL_KINDS.map(function (k) { var o = h('option', { value: k }, k); if (k === m.kind) o.selected = true; return o; }));
+      ks.addEventListener('change', function () { m.kind = ks.value; save(); render(); });
+      var nm = h('input', { value: m.name, 'aria-label': m.id + ' 이름' });
+      nm.addEventListener('change', function () { m.name = nm.value.trim() || m.name; save(); render(); });
+      return h('details', { class: 'mat' }, h('summary', null, h('span', { class: 'ref-chip ref-M' }, m.id), ' ', h('strong', null, m.name), h('span', { class: 'note' }, ' · ' + m.kind + ' · ' + m.text.length.toLocaleString('ko-KR') + '자' + (m.from && m.from !== '붙여 넣기' ? ' · ' + m.from : ''))),
+        h('div', { class: 'form-grid' }, fld('이름', nm), fld('종류', ks)), fld('내용(고치면 저장)', ta),
+        h('div', { class: 'btn-row', style: 'margin-top:6px' }, h('button', { type: 'button', class: 'btn btn-sm btn-danger', onclick: function () { if (confirm(m.id + ' 「' + m.name + '」을(를) 뺄까요? 이 자료를 근거로 든 초안의 표시는 다음 판부터 빠집니다.')) { w.materials = w.materials.filter(function (x) { return x !== m; }); save(); render(); } } }, '빼기')));
+    });
+    return h('section', { class: 'card', id: 'materials' }, h('h2', null, '업무 자료 (' + w.materials.length + '개)'),
+      h('p', { class: 'note' }, '정형 자료(절차서 · 지침서 · 체크리스트 · 기록 양식 · 시스템 입력 항목 · 업무 순서 자료)를 넣습니다. 넣은 순서대로 M1 · M2 … 번호가 붙고, 초안의 단계마다 어느 자료를 근거로 했는지 이 번호로 보입니다. 회사 문서를 외부 AI 에 넣어도 되는지는 회사 보안 기준을 먼저 확인해 주세요.'),
+      drop, fromFlow ? h('div', { class: 'btn-row', style: 'margin-bottom:12px' }, fromFlow) : null,
+      h('details', { class: 'paste-box', open: w.materials.length ? null : true }, h('summary', null, '글로 붙여 넣기'),
+        h('div', { class: 'form-grid' }, fld('자료 이름', nameIn), fld('종류', kindSel)), fld('내용', text),
+        h('div', { class: 'btn-row', style: 'margin-top:8px' }, h('button', { type: 'button', class: 'btn btn-primary', onclick: addPaste }, '자료로 넣기'))),
+      items.length ? h('div', { class: 'mat-list' }, items) : h('p', { class: 'note' }, '아직 자료가 없습니다. 자료 없이 담당자 답변만으로도 초안을 만들 수 있습니다.'));
+  }
+  /* 사진 · 캡처 — 큰 사진은 긴 변 1600px JPEG 로 줄여 IndexedDB 에 둡니다 */
+  function addImageFile(f, w) {
+    var fr = new FileReader();
+    fr.onload = function () {
+      var url = fr.result, img = new Image();
+      img.onload = function () {
+        var W = img.naturalWidth || img.width, H = img.naturalHeight || img.height;
+        if (f.size > 400 * 1024 && !/svg|gif/i.test(f.type)) {
+          var sc = Math.min(1, 1600 / Math.max(W, H)), c = document.createElement('canvas');
+          c.width = Math.round(W * sc); c.height = Math.round(H * sc);
+          var g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+          url = c.toDataURL('image/jpeg', 0.85); W = c.width; H = c.height;
+        }
+        var key = 'img-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+        IMG.put(key, url).then(function () {
+          var p = { id: C.nextNo('P', w.images), key: key, name: f.name, caption: '', w: W, h: H, at: today() };
+          w.images.push(p); w.updated = today(); save(); render(); toast(p.id + ' 「' + f.name + '」을(를) 넣었습니다. 설명(무슨 화면인지)을 적어 주세요 — AI 에는 그림이 아니라 설명이 들어갑니다.');
+        });
+      };
+      img.onerror = function () { toast(f.name + ': 그림을 읽지 못했습니다.', true); };
+      img.src = url;
+    };
+    fr.readAsDataURL(f);
+  }
+  function thumb(p, cls) {
+    var im = h('img', { alt: p.id + ' ' + (p.caption || p.name), class: cls || 'thumb', loading: 'lazy' });
+    var c = IMG.cached(p.key);
+    if (c) im.src = c; else IMG.get(p.key).then(function (u) { if (u) im.src = u; else im.alt = p.id + ' (이 브라우저에 그림이 없음 — 백업을 불러오면 돌아옵니다)'; });
+    return im;
+  }
+  function imagesCard(w) {
+    var input = h('input', { type: 'file', multiple: true, accept: 'image/*' });
+    input.addEventListener('change', function () { Array.prototype.forEach.call(input.files, function (f) { addImageFile(f, w); }); input.value = ''; });
+    return h('section', { class: 'card', id: 'images' }, h('h2', null, '화면 캡처 · 사진 (' + w.images.length + '개)'),
+      h('p', { class: 'note' }, '시스템 화면 · 양식 · 현장 사진을 넣으면 P1 · P2 … 번호가 붙습니다. 그림은 이 브라우저에만 저장되고 AI 에는 보내지 않습니다 — 아래 설명이 프롬프트에 들어가니 「무슨 화면 · 어디를 보는지」를 적어 주세요. 초안이 근거로 든 그림은 업무 방법서의 그 단계 아래에 붙습니다.'),
+      h('div', { class: 'btn-row', style: 'margin-bottom:10px' }, h('label', { class: 'btn' }, input, '캡처 · 사진 고르기')),
+      w.images.length ? h('div', { class: 'img-grid' }, w.images.map(function (p) {
+        var cap = h('input', { value: p.caption, placeholder: '예: 부적합 등록 화면 — 불량 유형 코드 칸', 'aria-label': p.id + ' 설명' });
+        cap.addEventListener('change', function () { p.caption = cap.value.trim(); w.updated = today(); save(); });
+        return h('figure', { class: 'img-item' }, thumb(p), h('figcaption', null, h('span', { class: 'ref-chip ref-P' }, p.id), ' ', h('span', { class: 'note' }, p.name)), cap,
+          h('button', { type: 'button', class: 'btn btn-sm btn-danger', onclick: function () { if (confirm(p.id + ' 를 뺄까요?')) { IMG.del(p.key); w.images = w.images.filter(function (x) { return x !== p; }); save(); render(); } } }, '빼기'));
+      })) : null);
+  }
+
+  /* ── ② 담당자 인터뷰 ─────────────────── */
+  function pageInterview() {
+    var head = pageHead('②', '담당자 인터뷰', '문서에 없는 경험 · 판단 기준을 담당자에게 묻고 답을 적습니다. 한 번에 다 채우지 않아도 됩니다 — 답은 질문마다 저장되고, 다음에 이어서 채웁니다.');
+    var w = curWork();
+    if (!w) return [head, noWork()];
+    if (!w.questions.length) w.questions = C.templateQuestions([]);
+    return [head, workBar(w), answersCard(w), aiQuestionsCard(w), transcriptCard(w), questionSheet(w), nextLink('#/draft', '③ 초안 만들기로')];
+  }
+  function answersCard(w) {
+    var p = C.progress(w), only = h('input', { type: 'checkbox' }); only.checked = !!ui.onlyOpen;
+    only.addEventListener('change', function () { ui.onlyOpen = only.checked; render(); });
+    var newQ = h('input', { placeholder: '직접 질문 더하기 — 예: 협력사 회신은 며칠 안에 받나요?', autocomplete: 'off' });
+    var newCat = h('select', { 'aria-label': '질문 분류' }, C.CATS.map(function (c) { return h('option', { value: c.id }, c.label); }));
+    function addQ() { if (!newQ.value.trim()) return; C.addQuestions(w, [{ text: newQ.value.trim(), cat: newCat.value }], '직접'); save(); render(); }
+    var groups = C.CATS.map(function (c) {
+      var qs = w.questions.filter(function (q) { return q.cat === c.id && (!ui.onlyOpen || !w.answers[q.id]); });
+      if (!qs.length) return null;
+      return h('div', { class: 'qa-group' }, h('h3', null, c.label), qs.map(function (q) {
+        var a = w.answers[q.id];
+        var ta = h('textarea', { rows: 3, placeholder: '담당자 답을 적어 주세요(말한 그대로 · 수치 · 예시 · 위치).', 'aria-label': q.id + ' 답' }); ta.value = a ? a.text : '';
+        ta.addEventListener('change', function () { C.setAnswer(w, q.id, ta.value, today()); save(); var st = document.getElementById('qst-' + q.id); if (st) { st.textContent = ta.value.trim() ? '저장됨 · ' + today() : '답 없음'; st.className = 'tag' + (ta.value.trim() ? ' ok' : ''); } updateProg(); });
+        return h('div', { class: 'qa' + (a ? ' done' : '') },
+          h('div', { class: 'qa-top' }, h('span', { class: 'ref-chip ref-Q' }, q.id), h('span', { class: 'qa-q' }, q.text),
+            h('span', { class: 'tag' + (a ? ' ok' : ''), id: 'qst-' + q.id }, a ? '저장됨 · ' + (a.at || '') : '답 없음'),
+            q.src !== '기본' ? h('span', { class: 'tag' }, q.src) : null),
+          q.why ? h('p', { class: 'note' }, '묻는 이유: ' + q.why) : null, ta,
+          h('div', { class: 'btn-row tight' }, h('button', { type: 'button', class: 'btn btn-sm btn-danger', 'aria-label': q.id + ' 질문 빼기', onclick: function () {
+            if (a && !confirm(q.id + ' 에는 답이 있습니다. 질문과 답을 뺄까요?')) return;
+            w.questions = w.questions.filter(function (x) { return x !== q; }); delete w.answers[q.id]; save(); render();
+          } }, '질문 빼기')));
+      }));
+    }).filter(Boolean);
+    var bar = h('div', { class: 'prog' }, h('div', { class: 'prog-fill', style: 'width:' + (p.questions ? Math.round(p.answered / p.questions * 100) : 0) + '%' }));
+    function updateProg() { var q = C.progress(w); var t = document.getElementById('qProg'); if (t) t.textContent = '답 ' + q.answered + ' / 질문 ' + q.questions; bar.firstChild.style.width = (q.questions ? Math.round(q.answered / q.questions * 100) : 0) + '%'; }
+    return h('section', { class: 'card', id: 'answers' }, h('div', { class: 'card-head' }, h('h2', null, '질문과 답'), h('strong', { id: 'qProg' }, '답 ' + p.answered + ' / 질문 ' + p.questions)), bar,
+      h('p', { class: 'note' }, '기본 질문 ' + C.TEMPLATE.length + '개(순서 · 판단 기준 · 예외 · 실수 · 주의 · 양식 · 시스템 화면 · 소요시간 · 넘기는 곳)로 시작합니다. 칸을 벗어나면 저장됩니다. 모르는 것은 비워 두면 초안에서 「더 확인할 것」으로 남습니다.'),
+      h('div', { class: 'btn-row no-print', style: 'margin:8px 0 12px' },
+        h('label', { class: 'opt inline-opt' }, only, h('span', null, '답 없는 질문만 보기')),
+        h('button', { type: 'button', class: 'btn btn-sm', onclick: function () { var n = w.questions.length; w.questions = C.templateQuestions(w.questions); save(); render(); toast(w.questions.length - n ? '빠진 기본 질문 ' + (w.questions.length - n) + '개를 더했습니다.' : '기본 질문이 모두 있습니다.'); } }, '빠진 기본 질문 채우기'),
+        h('button', { type: 'button', class: 'btn btn-sm', onclick: function () { printSection(document.getElementById('qSheet')); } }, '질문지 인쇄(담당자에게 건네기)')),
+      groups.length ? groups : h('p', { class: 'note' }, ui.onlyOpen ? '답 없는 질문이 없습니다.' : '질문이 없습니다.'),
+      h('div', { class: 'inline-form no-print', style: 'margin-top:12px' }, fld('새 질문', newQ), fld('분류', newCat), h('button', { type: 'button', class: 'btn', onclick: addQ }, '질문 더하기')));
+  }
+  function aiQuestionsCard(w) {
+    var prompt = C.questionPrompt(w, workTask(w));
+    var box = h('textarea', { rows: 8, readonly: true, class: 'mono', 'aria-label': '질문 뽑기 프롬프트' }); box.value = prompt;
+    var ans = h('textarea', { rows: 6, placeholder: 'AI 답({"questions":[…]} 또는 번호 줄)을 그대로 붙여 넣어 주세요.', 'aria-label': 'AI 질문 답' }); ans.value = ui.qAnswer || '';
+    ans.addEventListener('input', function () { ui.qAnswer = ans.value; });
+    function parse(text) { ui.qAnswer = text; ui.qParsed = C.parseQuestionsAnswer(text); ui.qPick = ui.qParsed.questions.map(function () { return true; }); render(); goTo('#/interview', 'aiQ'); }
+    var res = ui.qParsed;
+    return h('section', { class: 'card no-print', id: 'aiQ' }, h('h2', null, 'AI 로 질문 뽑기 — 자료와 실제가 다른 곳'),
+      h('p', { class: 'note' }, '넣은 자료를 읽고 「문서만 보고는 일을 할 수 없는 곳」(빠진 수치 · 애매한 순서 · 예외 · 양식 위치)을 질문으로 뽑아 달라는 프롬프트입니다. 이미 있는 질문과 겹치지 않게 요청합니다.'),
+      !w.materials.length ? h('p', { class: 'alert info' }, '아직 자료가 없어 업무 이름만으로 일반 질문을 뽑습니다. ① 에서 자료를 넣으면 더 구체적인 질문이 나옵니다.') : null,
+      h('details', null, h('summary', null, '프롬프트 보기 (' + prompt.length.toLocaleString('ko-KR') + '자)'), box),
+      h('div', { class: 'btn-row', style: 'margin:10px 0' },
+        h('button', { type: 'button', class: 'btn btn-primary', onclick: function () { copyText(prompt); } }, '프롬프트 복사'),
+        AIP.sendButton('설정한 AI 서버로 보내기(선택)', function () { return prompt; }, function (t) { ans.value = t; parse(t); toast('AI 답을 받아 질문으로 읽었습니다.'); },
+          { toast: toast, settingsHref: '#/settings', system: '너는 품질보증팀 업무 자료를 정리하는 보조야. JSON 하나만 답해.' })),
+      fld('AI 답 붙여 넣기', ans),
+      h('div', { class: 'btn-row', style: 'margin-top:8px' }, h('button', { type: 'button', class: 'btn', onclick: function () { parse(ans.value); } }, '질문으로 읽기')),
+      res ? h('div', { id: 'aiQParsed' }, res.warnings.map(function (x) { return h('p', { class: 'alert info' }, x); }),
+        res.questions.length ? [h('ul', { class: 'pick-list' }, res.questions.map(function (q, i) {
+          var cb = h('input', { type: 'checkbox' }); cb.checked = ui.qPick[i] !== false;
+          cb.addEventListener('change', function () { ui.qPick[i] = cb.checked; });
+          return h('li', null, h('label', { class: 'opt' }, cb, h('span', null, h('span', { class: 'tag' }, C.catLabel(q.cat)), ' ', q.text, q.why ? h('small', { class: 'note' }, ' — ' + q.why) : null)));
+        })), h('div', { class: 'btn-row' }, h('button', { type: 'button', class: 'btn btn-primary', onclick: function () {
+          var add = C.addQuestions(w, res.questions.filter(function (q, i) { return ui.qPick[i] !== false; }), 'AI');
+          ui.qParsed = null; ui.qAnswer = ''; save(); render(); toast('질문 ' + add.length + '개를 더했습니다(겹치는 질문은 뺌).');
+        } }, '고른 질문 더하기'))] : null) : null);
+  }
+  function transcriptCard(w) {
+    var who = h('input', { placeholder: '예: 검사원 ○○○, 10/27 통화', autocomplete: 'off' });
+    var text = h('textarea', { rows: 6, placeholder: '담당자가 말로 한 설명을 받아 적은 글 · 녹취를 글로 바꾼 것을 그대로 붙여 넣어 주세요. 질문에 맞춰 나누지 않아도 됩니다.' });
+    return h('section', { class: 'card', id: 'transcripts' }, h('h2', null, '말로 한 설명 붙여 넣기 (' + w.transcripts.length + '개)'),
+      h('p', { class: 'note' }, '질문지 대신 담당자가 일하며 설명한 것을 통째로 넣는 칸입니다. T1 · T2 … 번호로 초안의 근거(담당자)가 됩니다.'),
+      h('div', { class: 'form-grid' }, fld('누가 · 언제(선택)', who)), fld('설명', text),
+      h('div', { class: 'btn-row', style: 'margin-top:8px' }, h('button', { type: 'button', class: 'btn btn-primary', onclick: function () {
+        var t = C.addTranscript(w, text.value, who.value, today()); if (!t) { toast('설명이 비어 있습니다.', true); return; }
+        save(); render(); toast(t.id + ' 로 넣었습니다.');
+      } }, '설명으로 넣기')),
+      w.transcripts.length ? h('div', { class: 'mat-list', style: 'margin-top:12px' }, w.transcripts.map(function (t) {
+        return h('details', { class: 'mat' }, h('summary', null, h('span', { class: 'ref-chip ref-T' }, t.id), ' ', h('strong', null, t.who || '담당자 설명'), h('span', { class: 'note' }, ' · ' + t.text.length.toLocaleString('ko-KR') + '자 · ' + t.at)),
+          h('p', { class: 'pre' }, t.text),
+          h('button', { type: 'button', class: 'btn btn-sm btn-danger', onclick: function () { if (confirm(t.id + ' 를 뺄까요?')) { w.transcripts = w.transcripts.filter(function (x) { return x !== t; }); save(); render(); } } }, '빼기'));
+      })) : null);
+  }
+  /* 인쇄용 질문지 — 화면에는 숨기고 「질문지 인쇄」 때만 보입니다 */
+  function questionSheet(w) {
+    return h('section', { class: 'card print-sheet', id: 'qSheet', hidden: true }, h('h1', null, '담당자 인터뷰 질문지 — ' + w.name),
+      h('p', { class: 'note' }, (w.owner ? '담당자: ' + w.owner + ' · ' : '') + '날짜: ' + today() + ' · 아는 만큼만 적어 주세요. 수치 · 예시 · 양식 위치가 있으면 함께 적어 주세요.'),
+      C.CATS.map(function (c) {
+        var qs = w.questions.filter(function (q) { return q.cat === c.id; }); if (!qs.length) return null;
+        return [h('h2', null, c.label), h('ol', { class: 'sheet-list' }, qs.map(function (q) { var a = w.answers[q.id]; return h('li', null, h('p', null, h('strong', null, q.id + ' '), q.text), h('div', { class: 'answer-space' }, a ? a.text : '')); }))];
+      }));
+  }
+
+  /* ── ③ 초안 만들기 ─────────────────── */
+  function pageDraft() {
+    var head = pageHead('③', '초안 만들기', '업무 자료와 담당자 답변을 묶어 AI 에 넣고, 돌아온 답으로 업무 흐름도와 단계별 업무 방법서 초안을 만듭니다. 단계마다 근거(문서 · 담당자 답변 · AI 추정)가 보이고, 담당자가 확인한 단계에 표시합니다.');
+    var w = curWork();
+    if (!w) return [head, noWork()];
+    var out = [head, workBar(w), draftPromptCard(w)];
+    var v = C.currentVersion(w);
+    if (v) out.push(draftView(w, v), versionsCard(w));
+    else out.push(h('section', { class: 'card empty' }, h('p', null, '아직 초안이 없습니다. 위에서 프롬프트를 복사해 AI 에 넣고, 답을 붙여 넣어 주세요.')));
+    return out;
+  }
+  function draftPromptCard(w) {
+    var p = C.progress(w), prompt = C.draftPrompt(w, workTask(w));
+    var box = h('textarea', { rows: 10, readonly: true, class: 'mono', 'aria-label': '초안 프롬프트' }); box.value = prompt;
+    var ans = h('textarea', { rows: 8, placeholder: 'AI 답(JSON)을 그대로 붙여 넣어 주세요. 앞뒤 설명 · ``` 묶음이 있어도 됩니다.', 'aria-label': 'AI 초안 답' }); ans.value = ui.draftAnswer || '';
+    ans.addEventListener('input', function () { ui.draftAnswer = ans.value; });
+    function parse(text) { ui.draftAnswer = text; ui.draftParsed = C.parseDraftAnswer(text, w); render(); goTo('#/draft', 'draftParsed'); }
+    var isSample = window.QWSampleCapture && w.name === window.QWSampleCapture.NAME;
+    var res = ui.draftParsed, note = h('input', { placeholder: '예: 10/28 인터뷰 2차 반영', 'aria-label': '판 메모' });
+    return h('section', { class: 'card no-print', id: 'draftPrompt' }, h('h2', null, 'AI 에 넣을 프롬프트 → 답 붙여 넣기'),
+      h('ol', { class: 'steps' }, h('li', null, '프롬프트를 복사해 회사가 허용한 AI 에 붙여 넣습니다(회사 자료를 외부 AI 에 넣어도 되는지 먼저 확인해 주세요).'),
+        h('li', null, 'AI 답(JSON)을 아래에 붙여 넣고 「읽어서 확인」을 누릅니다.'), h('li', null, '확인 결과를 보고 「새 판으로 저장」 — 이전 판은 기록에 남습니다.')),
+      h('div', { class: 'prog-tags', style: 'margin-bottom:8px' }, h('span', { class: 'tag' + (p.materials ? ' ok' : '') }, '자료 ' + p.materials), h('span', { class: 'tag' + (p.images ? ' ok' : '') }, '사진 설명 ' + p.images),
+        h('span', { class: 'tag' + (p.answered ? ' ok' : '') }, '답변 ' + p.answered + '/' + p.questions), h('span', { class: 'tag' + (p.transcripts ? ' ok' : '') }, '말로 한 설명 ' + p.transcripts)),
+      !p.materials && !p.answered && !p.transcripts ? h('p', { class: 'alert warn' }, '자료도 답변도 없습니다. AI 가 근거 없이 지어내게 되니 ① 자료나 ② 답변을 먼저 넣어 주세요.') : null,
+      p.questions - p.answered ? h('p', { class: 'alert info' }, '답 없는 질문 ' + (p.questions - p.answered) + '개는 「지어내지 말고 더 확인할 것에 남겨줘」로 프롬프트에 들어갑니다.') : null,
+      h('details', null, h('summary', null, '프롬프트 보기 (' + prompt.length.toLocaleString('ko-KR') + '자)'), box),
+      h('div', { class: 'btn-row', style: 'margin:10px 0' },
+        h('button', { type: 'button', class: 'btn btn-primary', onclick: function () { copyText(prompt); } }, '프롬프트 복사'),
+        AIP.sendButton('설정한 AI 서버로 보내기(선택)', function () { return prompt; }, function (t) { ans.value = t; parse(t); toast('AI 답을 받아 읽었습니다. 확인 후 저장해 주세요.'); },
+          { toast: toast, settingsHref: '#/settings', system: '너는 제조업 품질보증팀 업무 자료를 정리하는 보조야. 주어진 자료와 답변 밖의 숫자 · 기준 · 문서 번호를 지어내지 마. JSON 하나만 답해.' }),
+        isSample ? h('button', { type: 'button', class: 'btn', onclick: function () { ans.value = window.QWSampleCapture.SAMPLE_ANSWER; parse(ans.value); } }, '샘플 AI 답 넣기') : null),
+      fld('AI 답 붙여 넣기', ans),
+      h('div', { class: 'btn-row', style: 'margin-top:8px' }, h('button', { type: 'button', class: 'btn', onclick: function () { parse(ans.value); } }, '읽어서 확인')),
+      res ? h('div', { id: 'draftParsed', class: 'parsed' },
+        res.errors.map(function (e) { return h('p', { class: 'alert warn' }, e); }),
+        res.warnings.map(function (e) { return h('p', { class: 'alert info' }, e); }),
+        res.draft ? [table(['순서', '단계명', '누가', '근거', '근거 id', 'AI 추정 칸'], res.draft.steps.map(function (s) {
+          return { cls: s.basis === 'guess' ? 'row-guess' : null, cells: [s.no, s.title, s.who, basisTag(s.basis), s.refs.map(function (r) { return refChip(w, r); }), s.guess.map(function (k) { return C.FIELD_LABEL[k]; }).join(', ')] };
+        }), { num: [1] }),
+          h('p', { class: 'note' }, '흐름도 ' + res.draft.flow.length + '칸' + (res.draft.flowFallback ? '(단계 순서대로)' : '(AI 의 판단 갈림 포함)') + ' · 용어 ' + res.draft.glossary.length + ' · 더 확인할 것 ' + res.draft.open_questions.length),
+          h('div', { class: 'inline-form' }, fld('판 메모(선택)', note), h('button', { type: 'button', class: 'btn btn-primary', onclick: function () {
+            var r = C.addVersion(w, res.draft, note.value.trim() || 'AI 초안', today());
+            ui.draftParsed = null; ui.draftAnswer = ''; save(); render(); goTo('#/draft', 'draftCard');
+            toast('v' + r.version.v + ' 로 저장했습니다.' + (r.keptConfirm ? ' 바뀌지 않은 단계 ' + r.keptConfirm + '개의 담당자 확인을 이어받았습니다.' : ''));
+          } }, '새 판으로 저장 (v' + (w.versions.reduce(function (m, x) { return Math.max(m, x.v); }, 0) + 1) + ')'))] : null) : null);
+  }
+  function capFlowSvg(w, v) { return L.flowSvg(L.layoutFlow(v.draft.flow), { title: (v.draft.title || w.name) + ' — 업무 프로세스 (v' + v.v + ')' }); }
+  function draftView(w, v) {
+    var d = v.draft, c = C.basisCount(d), lay = L.layoutFlow(d.flow), vf = L.validateFlow(d.flow), probs = L.checkFlowLayout(lay);
+    var stepsEl = d.steps.map(function (s, i) {
+      var cb = h('input', { type: 'checkbox', 'aria-label': s.no + '단계 담당자 확인' }); cb.checked = s.confirmed;
+      cb.addEventListener('change', function () { C.setConfirmed(w, i, cb.checked, today()); save(); render(); });
+      var rows = C.STEP_FIELDS.slice(1).filter(function (k) { return s[k]; }).map(function (k) {
+        return h('div', { class: 'mrow' }, h('dt', null, C.FIELD_LABEL[k]), h('dd', null, h('span', { class: 'pre' }, s[k]), s.guess.indexOf(k) >= 0 ? h('span', { class: 'tag basis-guess' }, 'AI 추정') : null));
+      });
+      var pics = s.refs.filter(function (r) { return /^P\d+$/.test(r); }).map(function (r) { return w.images.filter(function (p) { return p.id === r; })[0]; }).filter(Boolean);
+      var edit = {}, form = h('div', { class: 'step-grid' }, C.STEP_FIELDS.map(function (k) {
+        var e = k === 'how' || k === 'criteria' || k === 'exceptions' || k === 'cautions' ? h('textarea', { rows: 3 }) : h('input', {}); e.value = s[k]; edit[k] = e; return fld(C.FIELD_LABEL[k], e);
+      }));
+      return h('article', { class: 'mstep basis-b-' + s.basis + (s.confirmed ? ' confirmed' : '') },
+        h('div', { class: 'mstep-head' }, h('h3', null, s.no + '. ' + s.title), s.who ? h('span', { class: 'tag' }, s.who) : null, basisTag(s.basis), s.edited ? h('span', { class: 'tag' }, '직접 고침') : null,
+          h('label', { class: 'confirm' }, cb, h('span', null, s.confirmed ? '담당자 확인 · ' + s.confirmedAt : '담당자 확인'))),
+        rows.length ? h('dl', { class: 'mfields' }, rows) : null,
+        h('div', { class: 'mrefs' }, h('span', { class: 'note' }, '근거 '), s.refs.length ? s.refs.map(function (r) { return refChip(w, r); }) : h('span', { class: 'note' }, '없음 — 자료나 답변에 없는 내용입니다. 담당자에게 확인해 주세요.')),
+        pics.length ? h('div', { class: 'mpics' }, pics.map(function (p) { return h('figure', null, thumb(p, 'pic'), h('figcaption', { class: 'note' }, p.id + ' ' + (p.caption || p.name))); })) : null,
+        h('details', { class: 'no-print' }, h('summary', null, '이 단계 고치기'), form,
+          h('button', { type: 'button', class: 'btn btn-sm btn-primary', onclick: function () {
+            var patch = {}; C.STEP_FIELDS.forEach(function (k) { patch[k] = edit[k].value; });
+            var nv = C.editStep(w, i, patch, today()); if (!nv) { toast('바뀐 칸이 없습니다.'); return; }
+            save(); render(); toast('v' + nv.v + ' 로 저장했습니다. 고친 칸의 「AI 추정」 표시는 지웠고, 이 단계는 다시 확인을 받아 주세요.');
+          } }, '고쳐서 새 판으로')));
+    });
+    return h('section', { class: 'card draft-card', id: 'draftCard' },
+      h('div', { class: 'card-head' }, h('h2', null, (d.title || w.name) + ' — 업무 방법서 초안 v' + v.v),
+        h('div', { class: 'btn-row no-print' }, h('button', { type: 'button', class: 'btn', onclick: function () { printSection(document.getElementById('draftCard')); } }, '인쇄 / PDF'), h('a', { class: 'btn', href: '#/export' }, '④ 내보내기'))),
+      h('p', { class: 'note' }, (v.at ? v.at + ' · ' : '') + (v.note ? v.note + ' · ' : '') + '단계 ' + d.steps.length + '개 · 담당자 확인 ' + d.steps.filter(function (s) { return s.confirmed; }).length + '개'),
+      h('div', { class: 'legend basis-legend' }, basisTag('doc'), ' ' + c.doc, basisTag('person'), ' ' + c.person, basisTag('both'), ' ' + c.both, basisTag('guess'), ' ' + c.guess, c.guessFields ? h('span', null, ' · 칸 단위 AI 추정 ' + c.guessFields) : null),
+      d.summary ? h('p', { class: 'summary' }, d.summary) : null,
+      h('h3', null, '업무 프로세스 흐름도'),
+      vf.errors.concat(vf.warnings).map(function (e) { return h('p', { class: 'alert info' }, '흐름 점검: ' + e); }),
+      probs.map(function (e) { return h('p', { class: 'alert info' }, '그림 점검: ' + e); }),
+      h('div', { class: 'flow-wrap', id: 'capFlow' }),
+      h('p', { class: 'note' }, '칸 = 담당(처음 나온 순서) · 마름모 = 판단 · 초록 선 = 예 · 빨간 선 = 아니오' + (d.flowFallback ? ' · AI 답에 흐름(flow)이 없거나 고칠 곳이 있어 단계 순서대로 그렸습니다.' : '')),
+      h('h3', null, '단계별 업무 방법'), h('div', { class: 'msteps' }, stepsEl),
+      d.glossary.length ? [h('h3', null, '용어'), h('dl', { class: 'gloss' }, d.glossary.map(function (g) { return h('div', null, h('dt', null, g.term), h('dd', null, g.meaning)); }))] : null,
+      d.open_questions.length ? [h('h3', null, '더 확인할 것 (' + d.open_questions.length + ')'), h('ul', { class: 'open-q' }, d.open_questions.map(function (q) { return h('li', null, q); })),
+        h('div', { class: 'btn-row no-print' }, h('button', { type: 'button', class: 'btn', onclick: function () {
+          var add = C.addQuestions(w, d.open_questions.map(function (q) { return { text: q, cat: C.catId(q), why: 'v' + v.v + ' 초안의 「더 확인할 것」' }; }), '초안 v' + v.v);
+          save(); toast(add.length ? '인터뷰 질문 ' + add.length + '개로 보냈습니다. ② 에서 답을 받은 뒤 초안을 다시 만들어 주세요.' : '이미 질문에 있습니다.'); if (add.length) location.hash = '#/interview';
+        } }, '② 인터뷰 질문으로 보내기'))] : null);
+  }
+  function versionsCard(w) {
+    return h('section', { class: 'card no-print', id: 'versions' }, h('h2', null, '판 기록 (' + w.versions.length + ')'),
+      h('p', { class: 'note' }, '초안을 다시 만들거나 단계를 고칠 때마다 새 판이 쌓입니다. 바뀌지 않은 단계(단계명 · 방법 · 기준 · 담당이 같음)는 담당자 확인을 이어받습니다.'),
+      table(['판', '날짜', '메모', '단계', '담당자 확인', 'AI 추정 단계', ''], w.versions.slice().reverse().map(function (v) {
+        var cnt = C.basisCount(v.draft);
+        return { cls: v.v === w.current ? 'picked' : null, cells: ['v' + v.v, v.at, v.note, v.draft.steps.length, v.draft.steps.filter(function (s) { return s.confirmed; }).length, cnt.guess,
+          v.v === w.current ? h('span', { class: 'tag ok' }, '보는 중') : h('button', { type: 'button', class: 'btn btn-sm', onclick: function () { w.current = v.v; save(); render(); goTo('#/draft', 'draftCard'); } }, '이 판 보기')] };
+      }), { num: [0, 0, 0, 1, 1, 1] }));
+  }
+  function fillCapFlow() {
+    var el = document.getElementById('capFlow'); if (!el) return;
+    var w = curWork(), v = w && C.currentVersion(w); if (!v) return;
+    el.innerHTML = capFlowSvg(w, v);
+  }
+
+  /* ── ④ 내보내기 ─────────────────────── */
+  function imagesFor(w, ids) {
+    var o = {};
+    return Promise.all(ids.map(function (id) { var p = w.images.filter(function (x) { return x.id === id; })[0]; return p ? IMG.get(p.key).then(function (u) { if (u) o[id] = u; }) : null; })).then(function () { return o; });
+  }
+  function svgToDataUrl(svg) {
+    return new Promise(function (resolve) {
+      var img = new Image();
+      img.onload = function () { try { var c = document.createElement('canvas'); c.width = img.width * 2; c.height = img.height * 2; var g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.scale(2, 2); g.drawImage(img, 0, 0); resolve(c.toDataURL('image/png')); } catch (e) { resolve(''); } };
+      img.onerror = function () { resolve(''); };
+      img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+    });
+  }
+  function wordDoc(name, html) { download(name, new Blob(['﻿' + html], { type: 'application/msword' })); }
+  function pageExport() {
+    var head = pageHead('④', '내보내기', '확인한 초안을 신규 담당자 · 업무 대체자 · 관련 담당자에게 건넬 모양으로 받습니다.');
+    var w = curWork();
+    if (!w) return [head, noWork()];
+    var v = C.currentVersion(w);
+    if (!v) return [head, workBar(w), h('section', { class: 'card empty' }, h('p', null, '아직 초안이 없습니다.'), h('a', { class: 'btn btn-primary', href: '#/draft' }, '③ 초안 만들기로'))];
+    var d = v.draft, base = safe(w.name) + '_v' + v.v, items = C.handoverChecklist(w, v), one = C.onePage(w, v), t = workTask(w);
+    var unconfirmed = d.steps.filter(function (s) { return !s.confirmed; }).length;
+    var buttons = h('section', { class: 'card no-print' }, h('h2', null, '받기 — v' + v.v + (v.at ? ' (' + v.at + ')' : '')),
+      unconfirmed ? h('p', { class: 'alert info' }, '담당자 확인 전 단계가 ' + unconfirmed + '개 있습니다. 내보낸 자료에도 「확인 전」 · 「AI 추정」이 그대로 표시됩니다.') : h('p', { class: 'alert ok' }, '모든 단계를 담당자가 확인했습니다.'),
+      h('div', { class: 'export-grid' },
+        h('button', { type: 'button', class: 'btn btn-primary', onclick: function () {
+          var pids = []; d.steps.forEach(function (s) { s.refs.forEach(function (r) { if (/^P/.test(r) && pids.indexOf(r) < 0) pids.push(r); }); });
+          Promise.all([imagesFor(w, pids), svgToDataUrl(capFlowSvg(w, v))]).then(function (r) { wordDoc('업무방법서_' + base + '.doc', C.methodDocHtml(w, v, { images: r[0], flowImg: r[1] })); toast('Word 업무 방법서를 받았습니다. 그림이 안 보이면 흐름도 PNG 를 받아 붙여 주세요.'); });
+        } }, 'Word 업무 방법서'),
+        h('button', { type: 'button', class: 'btn', onclick: function () {
+          XLSX.writeFile(xlsxBook([['단계표', C.stepsAoa(w, v)], ['근거 자료', C.refsAoa(w)], ['용어', [['용어', '뜻']].concat(d.glossary.map(function (g) { return [g.term, g.meaning]; }))],
+            ['더 확인할 것', [['번호', '내용']].concat(d.open_questions.map(function (q, i) { return [i + 1, q]; }))], ['인수인계 체크리스트', C.checklistAoa(items)]]), '단계표_' + base + '.xlsx');
+        } }, 'Excel 단계표'),
+        h('button', { type: 'button', class: 'btn', onclick: function () { printSection(document.getElementById('handover')); } }, '인수인계 체크리스트 인쇄'),
+        h('button', { type: 'button', class: 'btn', onclick: function () { XLSX.writeFile(xlsxBook([['인수인계 체크리스트', C.checklistAoa(items)]]), '인수인계체크리스트_' + base + '.xlsx'); } }, '체크리스트 Excel'),
+        h('button', { type: 'button', class: 'btn', onclick: function () { printSection(document.getElementById('onePage')); } }, '1장 요약 인쇄 / PDF'),
+        h('button', { type: 'button', class: 'btn', onclick: function () { wordDoc('1장요약_' + base + '.doc', onePageHtml(one)); } }, '1장 요약 Word'),
+        h('button', { type: 'button', class: 'btn', onclick: function () { download('업무흐름도_' + base + '.svg', new Blob([capFlowSvg(w, v)], { type: 'image/svg+xml' })); } }, '흐름도 SVG'),
+        h('button', { type: 'button', class: 'btn', onclick: function () { svgToPng(capFlowSvg(w, v), '업무흐름도_' + base + '.png'); } }, '흐름도 PNG')),
+
+      t ? h('div', { class: 'btn-row', style: 'margin-top:12px' }, h('button', { type: 'button', class: 'btn', onclick: function () {
+        var f = db.flows[t.id];
+        if (f && f.steps.length && !confirm('1단계 「' + t.name + '」 흐름도(' + f.steps.length + '단계)를 이 초안의 흐름(' + d.flow.length + '칸)으로 바꿀까요?')) return;
+        db.flows[t.id] = { steps: d.flow.map(L.cleanStep), source: '업무 자료화 v' + v.v + ' 초안에서', updated: today() }; save(); toast('1단계 업무 흐름도로 보냈습니다. 「기존 도구 › 업무 흐름도」에서 고치고 교육 한 장으로 이어 쓸 수 있습니다.');
+      } }, '1단계 업무 흐름도 · 신입 교육으로 보내기'), h('span', { class: 'note' }, '업무 목록의 「' + t.name + '」과 이어져 있습니다.')) : null);
+    var onePageEl = h('section', { class: 'card paper', id: 'onePage' }, h('div', { class: 'lesson-top' }, h('h1', null, one.title + ' — 1장 요약'), h('span', { class: 'note' }, one.meta)),
+      one.summary ? h('p', null, one.summary) : null,
+      h('div', { class: 'two-col' },
+        h('div', null, h('h2', null, '업무 순서'), h('ol', { class: 'one-steps' }, one.steps.map(function (s) { return h('li', null, h('strong', null, s.title), s.who ? ' — ' + s.who : '', s.time ? h('span', { class: 'note' }, ' · ' + s.time) : null, s.basis === 'guess' ? h('span', { class: 'tag basis-guess' }, 'AI 추정') : null, s.confirmed ? null : h('span', { class: 'tag' }, '확인 전')); }))),
+        h('div', null,
+          one.criteria.length ? [h('h2', null, '판단 기준'), h('ul', null, one.criteria.map(function (x) { return h('li', null, x); }))] : null,
+          one.cautions.length ? [h('h2', null, '주의 · 자주 하는 실수'), h('ul', null, one.cautions.map(function (x) { return h('li', null, x); }))] : null,
+          one.handover.length ? [h('h2', null, '넘기는 곳'), h('ul', null, one.handover.map(function (x) { return h('li', null, x); }))] : null)),
+      h('p', { class: 'note' }, '근거: 문서 ' + one.basis.doc + ' · 담당자 ' + one.basis.person + ' · 둘 다 ' + one.basis.both + ' · AI 추정 ' + one.basis.guess + (one.open ? ' · 더 확인할 것 ' + one.open + '개' : '')));
+    var groups = []; items.forEach(function (i) { if (groups.indexOf(i.group) < 0) groups.push(i.group); });
+    var handoverEl = h('section', { class: 'card paper', id: 'handover' }, h('div', { class: 'lesson-top' }, h('h1', null, '인수인계 체크리스트 — ' + w.name), h('span', { class: 'note' }, '판 v' + v.v + ' · 받는 사람: ________ · 넘기는 사람: ________')),
+      groups.map(function (g) { return [h('h2', null, g), h('ul', { class: 'ho-list' }, items.filter(function (i) { return i.group === g; }).map(function (i) { return h('li', null, h('span', { class: 'box', 'aria-hidden': 'true' }, '☐'), ' ', i.text); }))]; }));
+    return [head, workBar(w), buttons, onePageEl, handoverEl];
+  }
+  function onePageHtml(one) {
+    var e = C.esc;
+    function list(t, a) { return a.length ? '<h2>' + t + '</h2><ul>' + a.map(function (x) { return '<li>' + e(x) + '</li>'; }).join('') + '</ul>' : ''; }
+    return '<html><head><meta charset="utf-8"><style>body{font-family:"Malgun Gothic",sans-serif;font-size:10.5pt}h1{font-size:15pt}h2{font-size:11.5pt;color:#0f2544}.meta{color:#56616f}</style></head><body>' +
+      '<h1>' + e(one.title) + ' — 1장 요약</h1><p class="meta">' + e(one.meta) + '</p>' + (one.summary ? '<p>' + e(one.summary) + '</p>' : '') +
+      '<h2>업무 순서</h2><ol>' + one.steps.map(function (s) { return '<li><b>' + e(s.title) + '</b>' + (s.who ? ' — ' + e(s.who) : '') + (s.time ? ' · ' + e(s.time) : '') + (s.basis === 'guess' ? ' (AI 추정)' : '') + (s.confirmed ? '' : ' (확인 전)') + '</li>'; }).join('') + '</ol>' +
+      list('판단 기준', one.criteria) + list('주의 · 자주 하는 실수', one.cautions) + list('넘기는 곳', one.handover) +
+      '<p class="meta">근거: 문서 ' + one.basis.doc + ' · 담당자 ' + one.basis.person + ' · 둘 다 ' + one.basis.both + ' · AI 추정 ' + one.basis.guess + '</p></body></html>';
+  }
+
   /* ── 설정 ───────────────────────────────── */
   function pageSettings() {
     var s = settings();
@@ -815,8 +1304,11 @@
     backup.addEventListener('change', function () {
       var f = backup.files[0]; if (!f) return;
       f.text().then(function (t) {
-        var o = JSON.parse(t); if (!o || !Array.isArray(o.tasks)) throw new Error('이 도구의 백업 파일이 아닙니다.');
-        db = L.restoreDb(o); save(); toast('백업을 불러왔습니다(업무 ' + db.tasks.length + ' · 문서 ' + db.docs.length + ').'); render();
+        var o = JSON.parse(t); if (!o || typeof o !== 'object' || (!Array.isArray(o.tasks) && !Array.isArray(o.works))) throw new Error('이 도구의 백업 파일이 아닙니다.');
+        var imgs = o.images && typeof o.images === 'object' ? o.images : {};
+        db = CQ.migrate(o).db;
+        Object.keys(imgs).forEach(function (k) { if (typeof imgs[k] === 'string' && /^data:image\//.test(imgs[k])) window.QWImages.put(k, imgs[k]); });
+        save(); toast('백업을 불러왔습니다(업무 자료화 ' + db.works.length + ' · 업무 목록 ' + db.tasks.length + ' · 문서 ' + db.docs.length + ' · 사진 ' + Object.keys(imgs).length + ').'); render();
       }).catch(function (e) { toast('불러오지 못했습니다: ' + e.message, true); });
     });
     return [pageHead('설정', '기준 · AI 연결 · 백업'),
@@ -832,37 +1324,52 @@
           h('button', { type: 'button', class: 'btn', onclick: function () { db.settings = L.cleanSettings({}); save(); render(); } }, '기본값으로'))),
       AIP.settingsCard({ toast: toast, onChange: render }),
       h('section', { class: 'card' }, h('h2', null, '백업'),
-        h('p', { class: 'note' }, '업무 · 문서 · 흐름도 · 교육 자료는 이 브라우저에만 있습니다. 다른 PC 로 옮기거나 브라우저 정리 전에 JSON 으로 받아 두세요. 팀원에게 넘길 때도 이 파일을 주고받으면 됩니다.'),
+        h('p', { class: 'note' }, '업무 자료화(자료 · 답변 · 초안 · 사진)와 업무 목록 · 문서 · 흐름도 · 교육 자료는 이 브라우저에만 있습니다. 다른 PC 로 옮기거나 브라우저 정리 전에 JSON 으로 받아 두세요(사진도 함께 들어갑니다). 팀원에게 넘길 때도 이 파일을 주고받으면 됩니다.'),
         h('div', { class: 'btn-row' },
-          h('button', { type: 'button', class: 'btn', onclick: function () { download('품질업무맵_백업_' + today() + '.json', new Blob([JSON.stringify(db)], { type: 'application/json' })); } }, 'JSON 백업 내려받기'),
+          h('button', { type: 'button', class: 'btn', onclick: function () {
+            var keys = []; db.works.forEach(function (w) { w.images.forEach(function (p) { keys.push(p.key); }); });
+            var imgs = {};
+            Promise.all(keys.map(function (k) { return window.QWImages.get(k).then(function (u) { if (u) imgs[k] = u; }); })).then(function () {
+              download('품질업무자료화_백업_' + today() + '.json', new Blob([JSON.stringify(Object.assign({}, db, { images: imgs }))], { type: 'application/json' }));
+            });
+          } }, 'JSON 백업 내려받기'),
           h('label', { class: 'btn' }, backup, 'JSON 백업 불러오기')))];
   }
 
   /* ── 라우터 ─────────────────────────────── */
   var PAGES = [
-    { id: 'import', no: '0', t: '가져오기', s: '업무 목록 · 문서 목록 엑셀', fn: pageImport },
-    { id: 'core', no: '①', t: '핵심 업무 선정', s: '점수 · 10~15개', fn: pageCore },
-    { id: 'docs', no: '②', t: '문서 맵', s: '연결표 · 누락 체크리스트', fn: pageDocs },
-    { id: 'flow', no: '③', t: '업무 흐름도', s: '단계 표 → 직책별 흐름도', fn: pageFlow },
-    { id: 'edu', no: '④', t: '신입 교육', s: '커리큘럼 · 교육 한 장', fn: pageEdu },
-    { id: 'settings', no: '설', t: '설정', s: '기준 · AI · 백업', fn: pageSettings }
+    { id: 'work', no: '①', t: '업무 · 자료 넣기', s: '자료 · 캡처 · 사진', fn: pageWork },
+    { id: 'interview', no: '②', t: '담당자 인터뷰', s: '질문 · 답 · 말로 한 설명', fn: pageInterview },
+    { id: 'draft', no: '③', t: '초안 만들기', s: 'AI 초안 · 근거 · 담당자 확인', fn: pageDraft },
+    { id: 'export', no: '④', t: '내보내기', s: '업무 방법서 · 단계표 · 체크리스트', fn: pageExport },
+    { id: 'import', no: '·', t: '업무 목록 가져오기', s: '52가지 업무 · 문서 목록 엑셀', fn: pageImport, group: '기존 도구 (1단계)' },
+    { id: 'core', no: '·', t: '핵심 업무 선정', s: '점수 · 10~15개', fn: pageCore },
+    { id: 'docs', no: '·', t: '문서 맵', s: '연결표 · 누락 체크리스트', fn: pageDocs },
+    { id: 'flow', no: '·', t: '업무 흐름도', s: '단계 표 → 직책별 흐름도', fn: pageFlow },
+    { id: 'edu', no: '·', t: '신입 교육', s: '커리큘럼 · 교육 한 장', fn: pageEdu },
+    { id: 'settings', no: '설', t: '설정', s: '기준 · AI · 백업', fn: pageSettings, group: '' }
   ];
-  function route() { var id = (location.hash || '').replace(/^#\//, '').split('?')[0]; return PAGES.filter(function (p) { return p.id === id; })[0] || (db.tasks.length ? PAGES[1] : PAGES[0]); }
+  function route() { var id = (location.hash || '').replace(/^#\//, '').split('?')[0]; return PAGES.filter(function (p) { return p.id === id; })[0] || PAGES[0]; }
   function render() {
     var p = route();
     var nav = document.getElementById('nav'); nav.innerHTML = '';
     PAGES.forEach(function (x) {
+      if (x.group != null) nav.appendChild(h('div', { class: 'nav-group' + (x.group ? '' : ' empty') }, x.group));
       nav.appendChild(h('a', { href: '#/' + x.id, 'aria-current': x === p ? 'page' : null }, h('span', { class: 'no' }, x.no), h('span', { class: 't' }, x.t), h('span', { class: 's' }, x.s)));
     });
-    var flows = Object.keys(db.flows).filter(function (k) { return db.flows[k].steps.length; }).length;
-    document.getElementById('dataChip').textContent = db.tasks.length ? '업무 ' + db.tasks.length + ' · 핵심 ' + db.core.length + ' · 문서 ' + db.docs.length + ' · 흐름도 ' + flows + ' · 교육 한 장 ' + Object.keys(db.lessons).length : '데이터 없음';
+    var w = curWork(), flows = Object.keys(db.flows).filter(function (k) { return db.flows[k].steps.length; }).length;
+    var chip = document.getElementById('dataChip');
+    chip.textContent = w ? '자료화: ' + w.name + (db.works.length > 1 ? ' 외 ' + (db.works.length - 1) : '') : '자료화할 업무 없음';
+    chip.setAttribute('href', '#/work');
+    if (db.tasks.length) add(chip, h('span', { class: 'dim' }, '업무 목록 ' + db.tasks.length + ' · 흐름도 ' + flows));
     var b = document.getElementById('sampleBanner');
     b.hidden = !db.sample;
-    b.textContent = '지금 보시는 것은 가상 샘플입니다 — 일반적인 제조업 품질 업무로 지어낸 업무 52개 · 문서 24개(문서번호 · 개정일 · 담당 포함)와 흐름도 3개(수입검사 · 부적합품 처리 · 고객 클레임 대응)입니다. 문서 맵 체크리스트에 걸리도록 없는 문서 · 고아 문서 · 오래된 버전을 일부러 심어 두었습니다. 실제 파일을 넣기 전에 「모든 데이터 지우기」를 해 주세요.';
+    b.textContent = '지금 보시는 것은 가상 샘플입니다 — 「수입검사 부적합품 처리」의 절차서 · 체크리스트 · 시스템 입력 항목 · 화면 그림 · 담당자 답변 · AI 답은 모두 지어낸 예시이고, 기존 도구의 업무 52개 · 문서 24개 · 흐름도 3개도 가상입니다. 실제 자료를 넣기 전에 업무를 지우거나 「업무 목록 가져오기 › 모든 데이터 지우기」를 해 주세요.';
     main.innerHTML = '';
     add(main, p.fn());
     if (p.id === 'edu') fillPaperFlow(taskById(ui.eduTask));
-    document.title = p.t + ' — 품질 업무 맵';
+    if (p.id === 'draft') fillCapFlow();
+    document.title = p.t + ' — 품질 업무 자료화';
     save();
   }
   window.addEventListener('hashchange', function () { render(); main.focus(); window.scrollTo(0, 0); });

@@ -12,7 +12,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_CORE || 'playwright-core');
 const url = 'file://' + path.join(root, 'index.html');
 
 const errors = [], problems = [];
-const browser = await chromium.launch();
+const browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});
 const ctx = await browser.newContext({ acceptDownloads: true, viewport: { width: 1280, height: 900 } });
 const page = await ctx.newPage();
 page.on('pageerror', e => errors.push('pageerror: ' + e.message));
@@ -83,12 +83,14 @@ async function overflow() {
 await page.goto(url);
 if (process.env.BREAK === 'wide') await page.addStyleTag({ content: '.page-head { min-width: 900px; }' });
 if (process.env.BREAK === 'font') await page.addStyleTag({ content: '#flowPreview svg text { font-size: 19px !important; }' });
-ok((await page.textContent('main')).includes('일하는 순서'), '처음 화면 = 가져오기');
+ok((await page.textContent('main')).includes('업무 고르기 · 자료 넣기'), '처음 화면 = ① 업무 고르기 · 자료 넣기(2026-10-28 방향 수정)');
+await go('#/import');
+ok((await page.textContent('main')).includes('업무 목록 · 문서 목록 가져오기'), '기존 도구 › 업무 목록 가져오기');
 await clickText('button', '샘플로 시작');
 ok(await page.locator('#sampleBanner').isVisible(), '샘플 띠 보임');
 ok(page.url().endsWith('#/core'), '① 핵심 업무로 넘어감');
 ok(await page.locator('.core-list li').count() === 12, '핵심 업무 12개');
-ok((await page.textContent('#dataChip')).includes('업무 52'), '머리 칩: 업무 52');
+ok((await page.textContent('#dataChip')).includes('업무 목록 52'), '머리 칩: 업무 목록 52');
 
 // ① — 고객 영향 바꾸기 · 체크 빼기 · 상위로 고르기 · 엑셀
 for (let k = 0; k < 3; k++) { await page.locator('.core-table tbody tr.picked').first().locator('input[type=checkbox]').click(); await page.waitForTimeout(150); }
@@ -193,7 +195,8 @@ await clickText('button', '업무 목록 52개 반영');
 await page.locator('.drop input[type=file]').nth(1).setInputFiles(path.join(root, 'samples/품질문서_목록_가상예시.xlsx'));
 await page.waitForTimeout(400);
 await clickText('button', '문서 목록 24개 반영');
-ok((await page.textContent('#dataChip')).includes('업무 52 · 핵심 12 · 문서 24'), '엑셀 두 개로 업무 52 · 핵심 12 · 문서 24');
+const cnt = await page.evaluate(() => { const d = JSON.parse(localStorage.getItem('data10-09.db')); return [d.tasks.length, d.core.length, d.docs.length, d.works.length].join(' · '); });
+ok(cnt === '52 · 12 · 24 · 0', '엑셀 두 개로 업무 52 · 핵심 12 · 문서 24 (업무 자료화 0) — ' + cnt);
 
 ok(errors.length === 0, 'JS 오류 0' + (errors.length ? ' — ' + errors.slice(0, 3).join(' / ') : ''));
 await browser.close();
