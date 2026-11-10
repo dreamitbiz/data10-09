@@ -31,6 +31,11 @@
    "navy": "#1f3550",
    "navy2": "#16273c",
    "accent": "#b0443c"
+  },
+  "company": {
+   "name": "건화",
+   "en": "KUNHWA",
+   "team": "품질보증팀"
   }
  },
  "background": [
