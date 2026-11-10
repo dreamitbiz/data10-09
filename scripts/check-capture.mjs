@@ -1,9 +1,9 @@
 // 헤드리스 브라우저로 업무 자료화 흐름 점검 (선택 — playwright-core 가 있는 PC 에서만, 2026-10-28)
 //   PLAYWRIGHT_CORE=/경로/node_modules/playwright-core node scripts/check-capture.mjs
 // file:// 로 index.html 을 열어:
-//   옛 판 자료(schema 1) → 안내 · 기존 도구 유지 / 망가진 저장 자료 → 안내 · 앱 계속
-//   → 샘플 → ① 자료(txt EUC-KR · docx · xlsx · pdf 거절 · 사진) → ② 인터뷰(답 · 설명 · AI 질문) → ③ 초안(근거 · 흐름도 실측 · 확인 · 새 판 · 고치기)
-//   → ④ 내보내기(Word · Excel · 체크리스트 · 1장 요약 · SVG · PNG) → 백업(사진 포함) → 다시 열기
+//   옛 판 자료(schema 1) → 안내 · 옛 자료 유지(1단계 화면은 2026-11-10 메뉴에서 뺌, 주소로만) / 망가진 저장 자료 → 안내 · 앱 계속
+//   → 샘플 → ① 자료 등록하기(txt EUC-KR · docx · xlsx · pdf 거절 · 사진) → ② 담당자에게 질문하기(답 · 설명 · AI 질문) → ③ AI 초안 작성(근거 · 흐름도 실측 · 확인 · 새 판 · 고치기)
+//   → ④ 문서로 내보내기(Word · Excel · 체크리스트 · 1장 요약 · SVG · PNG) → ⑤ 신입 교육 자료로 보내기 → 백업(사진 포함) → 다시 열기
 //   → 폭별 가로 넘침(360 · 390 · 768 · 1280) · JS 오류 0
 // 점검기 자체 확인: BREAK=wide 이면 넓은 상자를 넣어 가로 넘침을 잡는지, BREAK=font 이면 흐름도 글자를 키워 넘침을 잡는지 봅니다.
 import { createRequire } from 'node:module';
@@ -86,18 +86,21 @@ await page.goto(url);
 await page.evaluate(v => { localStorage.clear(); localStorage.setItem('data10-09.db', v); }, JSON.stringify(oldDb));
 await page.reload(); await page.waitForTimeout(300);
 ok(await page.locator('#upgradeNotice').isVisible(), '옛 판 자료 → 「새 방향으로 바뀌었습니다」 안내');
+const navT = await text('#nav');
+ok(['자료 등록하기', '담당자에게 질문하기', 'AI 초안 작성', '문서로 내보내기', '신입 교육 자료 만들기'].every(x => navT.includes(x)), '메뉴 — 새 이름 ①~⑤');
+ok(!['업무 목록 가져오기', '핵심 업무 선정', '문서 맵', '업무 흐름도', '기존 도구'].some(x => navT.includes(x)), '메뉴 — 1단계 화면 4개 · 「기존 도구」 없음(11-10 요청)');
 ok((await text('#dataChip')).includes('업무 목록 52'), '옛 업무 목록 52개 그대로');
 ok(await page.locator('select[aria-label="업무 목록에서 고르기"] option').count() === 53, '새 업무를 업무 목록(52)에서 고를 수 있음');
 await go('#/core');
-ok(await page.locator('.core-list li').count() === 12, '기존 도구 ① 핵심 업무 12개 그대로');
+ok(await page.locator('.core-list li').count() === 12, '메뉴에서 뺀 핵심 업무 선정 — 주소로 열면 12개 그대로');
 await go('#/flow');
-ok(await page.locator('#flowPreview svg').count() === 1, '기존 도구 흐름도 그대로');
+ok(await page.locator('#flowPreview svg').count() === 1, '메뉴에서 뺀 업무 흐름도 — 주소로 열면 그대로');
 await go('#/work');
 await page.selectOption('select[aria-label="업무 목록에서 고르기"]', { label: '부적합품 처리 · 품질 엔지니어' });
 await clickText('button', '이 업무로 시작');
 ok(await page.locator('.work-item').count() === 1, '업무 목록의 업무로 자료화 시작');
-await clickText('button', '1단계에서 만든 흐름도를 자료로 넣기');
-ok((await text()).includes('1단계 흐름도 단계 표 — 부적합품 처리'), '1단계 흐름도를 자료(M1)로');
+await clickText('button', '전에 만든 흐름도를 자료로 넣기');
+ok((await text()).includes('전에 만든 흐름도 단계 표 — 부적합품 처리'), '전에 만든 흐름도를 자료(M1)로');
 
 // 2) 망가진 저장 자료
 await page.evaluate(() => localStorage.setItem('data10-09.db', '{"tasks":[{"id":'));
@@ -108,7 +111,7 @@ ok((await dl(() => clickText('button', '읽지 못한 자료 내려받기'))).su
 
 // 3) 샘플 한 바퀴
 await page.evaluate(() => localStorage.clear()); await page.reload(); await page.waitForTimeout(300);
-ok((await text()).includes('일하는 순서') && (await text()).includes('업무 고르기 · 자료 넣기'), '처음 화면 = ① 업무 고르기 · 자료 넣기');
+ok((await text()).includes('일하는 순서') && (await text()).includes('자료 등록하기'), '처음 화면 = ① 자료 등록하기');
 await clickText('button', '샘플로 해 보기');
 ok(await page.locator('#sampleBanner').isVisible(), '샘플 띠');
 ok(await page.locator('.mat').count() === 3 && await page.locator('.img-item').count() === 1, '샘플 자료 3 · 사진 1');
@@ -167,8 +170,8 @@ ok((await text('#draftCard')).includes('v3') && (await text('#versions')).includ
 await page.locator('textarea[aria-label="AI 초안 답"]').fill('{"steps":[{"title":"가"'); await clickText('#draftPrompt button', '읽어서 확인');
 ok((await text('#draftParsed')).includes('끊겼'), '끊긴 답 → 오류 안내, 저장 단추 없음');
 ok(await page.locator('#draftParsed button', { hasText: '새 판으로 저장' }).count() === 0, '망가진 답은 저장 못 함');
-await clickText('button', '② 인터뷰 질문으로 보내기');
-ok(page.url().endsWith('#/interview') && await page.locator('.qa').count() > 14, '더 확인할 것 → 인터뷰 질문');
+await clickText('button', '② 담당자 질문으로 보내기');
+ok(page.url().endsWith('#/interview') && await page.locator('.qa').count() > 14, '더 확인할 것 → 담당자 질문');
 
 // ④ 내보내기
 await go('#/export');
@@ -182,9 +185,12 @@ const xd = await dl(() => clickText('button', 'Excel 단계표'));
 const xb = XLSX.read(fs.readFileSync(await xd.path()), { type: 'buffer' });
 ok(xb.SheetNames.join(',') === '단계표,근거 자료,용어,더 확인할 것,인수인계 체크리스트' && XLSX.utils.sheet_to_json(xb.Sheets['단계표'], { header: 1 }).length === 10, 'Excel 5시트 · 단계표 9줄');
 ok(await page.locator('#onePage').isVisible() && await page.locator('#handover .ho-list li').count() > 20, '1장 요약 · 인수인계 체크리스트 미리 보기');
-await clickText('button', '1단계 업무 흐름도 · 신입 교육으로 보내기');
+await clickText('button', '⑤ 신입 교육 자료로 보내기'); await page.waitForTimeout(300);
 const sent = await page.evaluate(() => { const d = JSON.parse(localStorage.getItem('data10-09.db')); const w = d.works[0], f = d.flows[w.taskId]; return f ? [f.steps.length, f.source, f.steps.filter(x => x.question).length] : null; });
-ok(sent && sent[0] === 11 && sent[2] === 2 && /업무 자료화 v3/.test(sent[1]), '초안 흐름(11칸 · 판단 2) → 1단계 「부적합품 처리」 흐름도' + (sent ? '' : ' — 없음'));
+ok(sent && sent[0] === 11 && sent[2] === 2 && /업무 자료화 v3/.test(sent[1]), '초안 흐름(11칸 · 판단 2) → 신입 교육 「부적합품 처리」 흐름도' + (sent ? '' : ' — 없음'));
+ok(page.url().endsWith('#/edu') && (await text()).includes('신입 교육 자료 만들기') && await page.locator('#coreToggle').count() === 1, '보내면 ⑤ 신입 교육 자료 만들기로 넘어감 · 커리큘럼 넣기/빼기 단추');
+if (await page.locator('#lessonCard button', { hasText: '흐름도로 초안 만들기' }).count()) await clickText('#lessonCard button', '흐름도로 초안 만들기');
+ok(await page.locator('#paperBody .paper-flow svg').count() === 1 && (await text('#paperBody')).includes('부적합품 처리'), '⑤ — 보낸 흐름으로 교육 한 장 · 흐름도 그림');
 
 // 백업(사진 포함) · 다시 열기
 await go('#/settings');
@@ -216,7 +222,7 @@ await go('#/work');
 ok((await text('main')).includes('가상 샘플 업무 목록 52가지'), '고르기 안내 — 가상 샘플 52가지');
 await page.locator('#taskFileBtn input').setInputFiles([files.tasks]); await page.waitForTimeout(600);
 const dlgT = await text('#replaceDialog');
-ok(dlgT.includes('업무 목록 52개 (가상 샘플)') && /1단계 업무 흐름도 [1-9]/.test(dlgT) && dlgT.includes('가상 문서 목록 24개') && dlgT.includes('업무 자료화 1개') && dlgT.includes('연결만 풀림 1개'), '① 「업무 목록 파일로 바꾸기」 → 확인 창: 지워지는 것(52 · 흐름도 · 문서 24) · 남는 것(업무 자료화 1, 연결만 풀림)');
+ok(dlgT.includes('업무 목록 52개 (가상 샘플)') && /업무 흐름도 [1-9]/.test(dlgT) && dlgT.includes('가상 문서 목록 24개') && dlgT.includes('업무 자료화 1개') && dlgT.includes('연결만 풀림 1개'), '① 「업무 목록 파일로 바꾸기」 → 확인 창: 지워지는 것(52 · 흐름도 · 문서 24) · 남는 것(업무 자료화 1, 연결만 풀림)');
 await page.setViewportSize({ width: 360, height: 800 });
 ok(await page.evaluate(() => { const r = document.querySelector('#replaceDialog').getBoundingClientRect(); return r.left >= 0 && r.right <= document.documentElement.clientWidth; }), '확인 창 360px 안에 들어옴');
 await page.setViewportSize({ width: 1280, height: 900 });
@@ -246,7 +252,7 @@ ok(d1.tasks.length === 0 && d1.works.length === 1 && d1.taskSource === null && !
 if (process.env.BREAK === 'wide') await page.addStyleTag({ content: '.page-head { min-width: 900px; }' });
 for (const w of [360, 390, 768, 1280]) {
   await page.setViewportSize({ width: w, height: 900 });
-  for (const r of ['#/work', '#/interview', '#/draft', '#/export', '#/settings', '#/import']) {
+  for (const r of ['#/work', '#/interview', '#/draft', '#/export', '#/edu', '#/settings']) {
     await go(r);
     const o = await overflow();
     if (o.length) problems.push(w + 'px ' + r + ' 가로 넘침: ' + o.join(', '));

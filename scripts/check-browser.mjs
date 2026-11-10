@@ -1,5 +1,6 @@
 // 헤드리스 브라우저로 주요 흐름 점검 (선택 — playwright-core 가 있는 PC 에서만)
 //   PLAYWRIGHT_CORE=/경로/node_modules/playwright-core node scripts/check-browser.mjs
+// 2026-11-10 — 이 화면들(핵심 업무 · 문서 맵 · 흐름도 · 가져오기)은 메뉴에서 뺐고 주소(#/core 등)로만 열립니다. 신입 교육은 ⑤ 로 옮김.
 // file:// 로 index.html 을 열어 샘플 → ① 핵심 업무 → ② 문서 맵(4개 보기) → ③ 흐름도(3개 + 긴 글자 표) → ④ 신입 교육 → 설정 → 엑셀 가져오기 순서로 누르고,
 // JS 오류 · 폭별 가로 넘침 · 흐름도 SVG 의 실제 글자 상자(getBBox)가 도형 밖으로 나가거나 서로 겹치는지 잽니다.
 // 점검기 자체 확인: BREAK=font 이면 흐름도 글자를 크게 키워 「넘침」을, BREAK=wide 이면 넓은 상자를 넣어 「가로 넘침」을 잡는지 봅니다.
@@ -83,12 +84,13 @@ async function overflow() {
 await page.goto(url);
 if (process.env.BREAK === 'wide') await page.addStyleTag({ content: '.page-head { min-width: 900px; }' });
 if (process.env.BREAK === 'font') await page.addStyleTag({ content: '#flowPreview svg text { font-size: 19px !important; }' });
-ok((await page.textContent('main')).includes('업무 고르기 · 자료 넣기'), '처음 화면 = ① 업무 고르기 · 자료 넣기(2026-10-28 방향 수정)');
+ok((await page.textContent('main')).includes('자료 등록하기'), '처음 화면 = ① 자료 등록하기(2026-11-10 이름 변경)');
 await go('#/import');
-ok((await page.textContent('main')).includes('업무 목록 · 문서 목록 가져오기'), '기존 도구 › 업무 목록 가져오기');
+ok((await page.textContent('main')).includes('업무 목록 · 문서 목록 가져오기'), '업무 목록 가져오기(주소로만)');
 await clickText('button', '샘플로 시작');
 ok(await page.locator('#sampleBanner').isVisible(), '샘플 띠 보임');
-ok(page.url().endsWith('#/core'), '① 핵심 업무로 넘어감');
+ok(page.url().endsWith('#/work'), '샘플 → ① 자료 등록하기로 넘어감');
+await go('#/core');
 ok(await page.locator('.core-list li').count() === 12, '핵심 업무 12개');
 ok((await page.textContent('#dataChip')).includes('업무 목록 52'), '머리 칩: 업무 목록 52');
 
