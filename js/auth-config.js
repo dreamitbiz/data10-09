@@ -201,7 +201,8 @@ window.AUTH_CONFIG = {
         "team": "품질보증팀",
         "logo": "images/logo.png",
         "logoH": 40
-      }
+      },
+      "heroMode": "design"
     }
   }
 };
